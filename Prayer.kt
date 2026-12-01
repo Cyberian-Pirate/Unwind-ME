@@ -87,7 +87,7 @@ private fun sameDay(a: Calendar, b: Calendar): Boolean =
 fun parsePrayerDay(json: String, today: Calendar): PrayerDay? {
     return try {
         val arr = JSONObject(json).optJSONArray("prayerTime") ?: return null
-        val fmt = SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH)
+        val fmt = SimpleDateFormat("dd-MMM-yyyy", Locale("ms", "MY"))
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val date = try {

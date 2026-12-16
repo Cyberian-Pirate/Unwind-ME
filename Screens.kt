@@ -826,12 +826,20 @@ fun SettingsScreen(
     val greetingFocus = remember { List(DayPart.values().size) { FocusRequester() } }
     val exportBackupFocus = remember { FocusRequester() }
     val restoreBackupFocus = remember { FocusRequester() }
+    val lockToggleFocus = remember { FocusRequester() }
+    val lockedAppsFocus = remember { FocusRequester() }
+    val parentPinFocus = remember { FocusRequester() }
+    val lockIntervalFocus = remember { FocusRequester() }
     LaunchedEffect(focusKick) {
         delay(200)
         val target = when {
             focusReturn == "customWallpaper" -> customWallFocus
             focusReturn == "backupExport" -> exportBackupFocus
             focusReturn == "backupRestore" -> restoreBackupFocus
+            focusReturn == "lockToggle" -> lockToggleFocus
+            focusReturn == "lockedApps" -> lockedAppsFocus
+            focusReturn == "parentPin" -> parentPinFocus
+            focusReturn == "lockInterval" -> lockIntervalFocus
             focusReturn?.startsWith("greeting:") == true -> {
                 val part = DayPart.values().firstOrNull { it.name == focusReturn.orEmpty().removePrefix("greeting:") }
                 part?.let { greetingFocus[it.ordinal] } ?: nav.content
@@ -1121,7 +1129,7 @@ fun SettingsScreen(
         ToggleCard(
             if (settings.lockEnabled) "Times-table lock on" else "Times-table lock off",
             settings.lockEnabled,
-            toRail,
+            Modifier.focusRequester(lockToggleFocus).then(toRail),
         ) { onLockToggle() }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -1139,7 +1147,7 @@ fun SettingsScreen(
             selected = false,
             w = 560.dp,
             h = 64.dp,
-            modifier = toRail,
+            modifier = Modifier.focusRequester(lockedAppsFocus).then(toRail),
             onClick = onPickLockedApps,
         ) {
             Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
@@ -1164,7 +1172,7 @@ fun SettingsScreen(
             selected = false,
             w = 560.dp,
             h = 64.dp,
-            modifier = toRail,
+            modifier = Modifier.focusRequester(parentPinFocus).then(toRail),
             onClick = onParentPin,
         ) {
             Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
@@ -1220,7 +1228,11 @@ fun SettingsScreen(
                     selected = settings.lockIntervalMinutes == minutes,
                     w = 104.dp,
                     h = 52.dp,
-                    modifier = if (i == 0) toRail else Modifier,
+                    modifier = if (i == 0) {
+                        Modifier.focusRequester(lockIntervalFocus).then(toRail)
+                    } else {
+                        Modifier
+                    },
                     onClick = { onLockInterval(minutes) },
                 ) {
                     Text(

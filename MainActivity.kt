@@ -537,10 +537,14 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                 val enabling = !settings.lockEnabled
                 updateSettings(settings.copy(lockEnabled = enabling))
                 if (enabling && settings.lockedApps.isEmpty()) {
+                    settingsFocusReturn = "lockedApps"
                     showLockedAppsPicker = true
                 }
             }
-            LockSettingsAction.PickApps -> showLockedAppsPicker = true
+            LockSettingsAction.PickApps -> {
+                settingsFocusReturn = "lockedApps"
+                showLockedAppsPicker = true
+            }
             LockSettingsAction.Restore -> openRestorePicker()
             is LockSettingsAction.Interval ->
                 updateSettings(settings.copy(lockIntervalMinutes = action.minutes))
@@ -847,16 +851,20 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         onFocusReturnConsumed = { settingsFocusReturn = null },
                         onChange = { updateSettings(it) },
                         onLockToggle = {
+                            settingsFocusReturn = "lockToggle"
                             requireParentPin(LockSettingsAction.Toggle, "Parent PIN")
                         },
                         onPickLockedApps = {
+                            settingsFocusReturn = "lockedApps"
                             requireParentPin(LockSettingsAction.PickApps, "Parent PIN")
                         },
                         onParentPin = {
+                            settingsFocusReturn = "parentPin"
                             pendingLockAction = null
                             pinFlow = if (ParentPin.isSet(ctx)) PinFlow.Change else PinFlow.Setup
                         },
                         onLockInterval = { minutes ->
+                            settingsFocusReturn = "lockInterval"
                             if (minutes != settings.lockIntervalMinutes) {
                                 if (ParentPin.isSet(ctx)) {
                                     requireParentPin(
@@ -870,7 +878,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                                 }
                             }
                         },
-                        onForgotPin = { showForgotPin = true },
+                        onForgotPin = {
+                            settingsFocusReturn = "parentPin"
+                            showForgotPin = true
+                        },
                         onExportBackup = { exportBackup() },
                         onRestoreBackup = {
                             // A restore could otherwise switch the lock

@@ -48,7 +48,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsInputComponent
@@ -166,23 +165,6 @@ fun FocusButton(
             tint = if (selected) ui.wp.dark else Color.White,
             modifier = Modifier.size(size * 0.46f),
         )
-    }
-}
-
-@Composable
-fun Avatar(photo: ImageBitmap?, initial: String, size: Dp) {
-    val ui = LocalUi.current
-    Box(
-        Modifier.size(size).clip(CircleShape).background(ui.wp.accent),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (photo != null) {
-            Image(photo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else if (initial.isNotBlank()) {
-            Text(initial, color = ui.wp.dark, fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.Medium)
-        } else {
-            Icon(Icons.Rounded.Person, contentDescription = null, tint = ui.wp.dark, modifier = Modifier.size(size * 0.66f))
-        }
     }
 }
 
@@ -382,13 +364,11 @@ fun Rail(
 
 @Composable
 fun TopPill(
-    acct: AcctState?,
     nav: Nav,
     onSearch: () -> Unit,
     onSystem: () -> Unit,
     onWifi: () -> Unit,
     onInputs: () -> Unit,
-    onAccount: () -> Unit,
     modifier: Modifier,
 ) {
     val fmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
@@ -410,9 +390,6 @@ fun TopPill(
         FocusButton(Icons.Rounded.Wifi, 34.dp, CircleShape, modifier = down, onClick = onWifi)
         FocusButton(Icons.Rounded.SettingsInputHdmi, 34.dp, CircleShape, modifier = down, onClick = onInputs)
         Text(time, color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
-        FocusBox(34.dp, CircleShape, down, onClick = onAccount) {
-            Avatar(acct?.photo, acct?.emails?.firstOrNull()?.take(1)?.uppercase() ?: "", 28.dp)
-        }
     }
 }
 
@@ -577,39 +554,6 @@ fun InputsPopup(items: List<InputItem>, focus: FocusRequester, onPick: (InputIte
             modifier = if (items.isEmpty()) Modifier.focusRequester(focus) else Modifier,
             onClick = onSettings,
         )
-    }
-}
-
-@Composable
-fun AccountPopup(acct: AcctState?, accOk: Boolean, focus: FocusRequester, onGrant: () -> Unit, onManage: () -> Unit) {
-    val emails = acct?.emails ?: emptyList()
-    PopupPanel("Account") {
-        if (emails.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(acct?.photo, emails[0].take(1).uppercase(), 56.dp)
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(acct?.name ?: "Google account", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(emails[0], color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (emails.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                for (e in emails.drop(1)) {
-                    Text(e, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            PopupRow("Manage accounts", icon = Icons.Rounded.Settings, modifier = Modifier.focusRequester(focus), onClick = onManage)
-        } else if (!accOk) {
-            Text("Allow account access to show who is signed in.", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            PopupRow("Allow access", icon = Icons.Rounded.Person, modifier = Modifier.focusRequester(focus), onClick = onGrant)
-        } else {
-            Text("No Google account found on this TV.", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            PopupRow("Account settings", icon = Icons.Rounded.Settings, modifier = Modifier.focusRequester(focus), onClick = onManage)
-        }
     }
 }
 

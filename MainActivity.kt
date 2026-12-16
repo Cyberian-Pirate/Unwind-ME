@@ -136,9 +136,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     var wall by remember { mutableStateOf<WallData?>(null) }
     var wallVersion by remember { mutableIntStateOf(0) }
     var wallStatus by remember { mutableStateOf("") }
+    var backupStatus by remember { mutableStateOf("") }
+    var pendingRestore by remember { mutableStateOf<BackupData?>(null) }
+    var settingsFocusReturn by remember { mutableStateOf<String?>(null) }
     var gallery by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var wifi by remember { mutableStateOf<WifiState?>(null) }
-    var acct by remember { mutableStateOf<AcctState?>(null) }
     var inputs by remember { mutableStateOf(emptyList<InputItem>()) }
     // The welcome screen shows the very first time Unwind opens (and again from Preferences)
     var showIntro by remember { mutableStateOf(!prefs.getBoolean("introSeen", false)) }
@@ -163,7 +165,6 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     val storagePerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
     else Manifest.permission.READ_EXTERNAL_STORAGE
     val locOk = remember(permTick) { hasPerm(ctx, Manifest.permission.ACCESS_FINE_LOCATION) }
-    val accOk = remember(permTick) { hasPerm(ctx, Manifest.permission.GET_ACCOUNTS) }
     val storageOk = remember(permTick) { hasPerm(ctx, storagePerm) }
     val isHome = remember(tick, homeTick) { isDefaultHome(ctx) }
     val popupFocus = remember { FocusRequester() }
@@ -175,8 +176,6 @@ fun LauncherApp(tick: Int, homeTick: Int) {
 
     val locationLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
-    val accountLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permTick++ }
     val storageLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
 
@@ -191,7 +190,9 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             if (ok) {
                 updateSettings(settings.copy(wallSource = WallSource.Custom))
                 wallVersion++
+                settingsFocusReturn = "customWallpaper"
                 screen = Screen.Settings
+                focusKick++
             } else {
                 Toast.makeText(ctx, "Couldn't open that picture", Toast.LENGTH_SHORT).show()
             }
@@ -201,6 +202,24 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     val docLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) applyPicked(uri)
+        }
+    val restoreLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) {
+                settingsFocusReturn = "backupRestore"
+                focusKick++
+            } else {
+                scope.launch {
+                    try {
+                        pendingRestore = withContext(Dispatchers.IO) { readBackup(ctx, uri) }
+                    } catch (e: Exception) {
+                        backupStatus = "That file is not a valid Unwind backup."
+                        settingsFocusReturn = "backupRestore"
+                        focusKick++
+                        Toast.makeText(ctx, "That file is not a valid Unwind backup", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
         }
 
     LaunchedEffect(tick) { apps = withContext(Dispatchers.Default) { loadApps(ctx) } }
@@ -274,7 +293,6 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             gallery = withContext(Dispatchers.IO) { queryImages(ctx) }
         }
     }
-    LaunchedEffect(permTick) { acct = withContext(Dispatchers.IO) { readAccount(ctx) } }
     LaunchedEffect(popup, permTick) {
         when (popup) {
             Popup.Wifi -> {
@@ -286,13 +304,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             Popup.Inputs -> {
                 inputs = withContext(Dispatchers.IO) { readInputs(ctx) }
             }
-            Popup.Account -> {
-                acct = withContext(Dispatchers.IO) { readAccount(ctx) }
-            }
             Popup.None -> {}
         }
     }
-    LaunchedEffect(popup, wifi?.nets?.size, inputs.size, acct?.emails?.size, locOk, accOk) {
+    LaunchedEffect(popup, wifi?.nets?.size, inputs.size, locOk) {
         if (popup != Popup.None) {
             delay(150)
             runCatching { popupFocus.requestFocus() }
@@ -313,11 +328,62 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
-    fun requestAccounts() {
-        accountLauncher.launch(arrayOf(Manifest.permission.GET_ACCOUNTS, Manifest.permission.READ_CONTACTS))
+    fun exportBackup() {
+        val currentSettings = settings
+        val currentFavourites = favPkgs
+        val currentFolders = folderMap
+        scope.launch {
+            try {
+                val fileName = withContext(Dispatchers.IO) {
+                    exportBackupToDownloads(ctx, currentSettings, currentFavourites, currentFolders)
+                }
+                backupStatus = "Saved to Downloads: $fileName"
+                Toast.makeText(ctx, "Backup saved to Downloads", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                backupStatus = "Couldn't save the backup to Downloads."
+                Toast.makeText(ctx, "Couldn't save the backup", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun openRestorePicker() {
+        try {
+            restoreLauncher.launch(
+                arrayOf(
+                    "application/zip",
+                    "application/x-zip-compressed",
+                    "application/octet-stream",
+                ),
+            )
+        } catch (e: Exception) {
+            backupStatus = "This TV has no file browser for choosing a backup."
+            Toast.makeText(ctx, "This TV has no file browser", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun cancelRestore() {
+        pendingRestore = null
+        settingsFocusReturn = "backupRestore"
+        focusKick++
+    }
+
+    fun applyRestore(backup: BackupData) {
+        settings = backup.settings
+        saveSettings(ctx, backup.settings)
+        saved = backup.favourites
+        prefs.edit().putString("favs", backup.favourites.joinToString(",")).apply()
+        folderMap = backup.folderMap
+        saveFolderMap(prefs, backup.folderMap)
+        wallVersion++
+        backupStatus = "Restored ${backup.fileName}"
+        pendingRestore = null
+        settingsFocusReturn = "backupRestore"
+        focusKick++
+        Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
     }
 
     fun openGallery() {
+        settingsFocusReturn = "customWallpaper"
         screen = Screen.Gallery
         if (!storageOk) storageLauncher.launch(storagePerm)
     }
@@ -333,7 +399,6 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     fun openPopup(p: Popup) {
         popup = p
         if (p == Popup.Wifi && !locOk) requestLocation()
-        if (p == Popup.Account && !accOk) requestAccounts()
     }
 
     fun closePopup() {
@@ -341,9 +406,12 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         focusKick++
     }
 
-    BackHandler(enabled = screen != Screen.Home) {
-        screen = if (screen == Screen.Gallery || screen == Screen.Greeting) Screen.Settings else Screen.Home
+    BackHandler(enabled = screen != Screen.Home && pendingRestore == null) {
+        val returningToSettings = screen == Screen.Gallery || screen == Screen.Greeting
+        screen = if (returningToSettings) Screen.Settings else Screen.Home
+        if (returningToSettings) focusKick++
     }
+    BackHandler(enabled = pendingRestore != null) { cancelRestore() }
     // Inside a folder, Back goes to the folder list first
     BackHandler(enabled = screen == Screen.Apps && openFolder != null && settings.appsView == AppsView.Folders) {
         openFolder = null
@@ -385,7 +453,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { rootSize = it }) {
         CompositionLocalProvider(LocalUi provides ui) {
             // While a popup is open, nothing behind it can take focus.
-            Box(Modifier.fillMaxSize().focusProperties { canFocus = popup == Popup.None && !showIntro && moveApp == null }) {
+            Box(Modifier.fillMaxSize().focusProperties { canFocus = popup == Popup.None && !showIntro && moveApp == null && pendingRestore == null }) {
                 WallpaperLayer(wall)
                 // Soft scrims keep text readable on any wallpaper (stronger on bright pictures)
                 Box(
@@ -432,7 +500,12 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         nav = nav,
                         wallVersion = wallVersion,
                         wallStatus = wallStatus,
+                        backupStatus = backupStatus,
+                        focusReturn = settingsFocusReturn,
+                        onFocusReturnConsumed = { settingsFocusReturn = null },
                         onChange = { updateSettings(it) },
+                        onExportBackup = { exportBackup() },
+                        onRestoreBackup = { openRestorePicker() },
                         onPickCustom = {
                             if (customFile(ctx).exists() && settings.wallSource != WallSource.Custom) {
                                 updateSettings(settings.copy(wallSource = WallSource.Custom))
@@ -441,7 +514,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             }
                         },
                         onOpenHomeSettings = { openHomeSettings(ctx) },
-                        onEditGreeting = { greetPart = it; screen = Screen.Greeting },
+                        onEditGreeting = {
+                            greetPart = it
+                            settingsFocusReturn = "greeting:${it.name}"
+                            screen = Screen.Greeting
+                        },
                         onReplayIntro = { showIntro = true },
                     )
                     Screen.Greeting -> GreetingEditor(
@@ -452,8 +529,12 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         onSave = { g ->
                             updateSettings(settings.copy(greetings = settings.greetings + (greetPart to g)))
                             screen = Screen.Settings
+                            focusKick++
                         },
-                        onCancel = { screen = Screen.Settings },
+                        onCancel = {
+                            screen = Screen.Settings
+                            focusKick++
+                        },
                     )
                     Screen.Gallery -> GalleryScreen(
                         items = gallery,
@@ -483,13 +564,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     )
                 }
                 TopPill(
-                    acct = acct,
                     nav = nav,
                     onSearch = { screen = Screen.Search },
                     onSystem = { openSystemSettings(ctx) },
                     onWifi = { openPopup(Popup.Wifi) },
                     onInputs = { openPopup(Popup.Inputs) },
-                    onAccount = { openPopup(Popup.Account) },
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 24.dp),
                 )
                 Rail(
@@ -525,16 +604,17 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             onPick = { switchInput(ctx, it); closePopup() },
                             onSettings = { openSystemSettings(ctx) },
                         )
-                        Popup.Account -> AccountPopup(
-                            acct = acct,
-                            accOk = accOk,
-                            focus = popupFocus,
-                            onGrant = { requestAccounts() },
-                            onManage = { openAccountSettings(ctx) },
-                        )
                         Popup.None -> {}
                     }
                 }
+            }
+
+            pendingRestore?.let { backup ->
+                RestoreWarningDialog(
+                    backup = backup,
+                    onCancel = { cancelRestore() },
+                    onRestore = { applyRestore(backup) },
+                )
             }
 
             moveApp?.let { a ->

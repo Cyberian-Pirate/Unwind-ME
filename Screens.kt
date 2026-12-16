@@ -12,11 +12,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +51,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -58,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -65,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.onFocusChanged
@@ -87,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Calendar
@@ -552,6 +560,7 @@ fun SearchScreen(apps: List<AppEntry>, focusKick: Int, nav: Nav, onLaunch: (AppE
 
 // ---------- Shared bits for the settings pages ----------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OptionCard(
     selected: Boolean,
@@ -565,8 +574,11 @@ fun OptionCard(
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.05f else 1f, animationSpec = LiquidSpring, label = "option")
     val shape = RoundedCornerShape(16.dp)
+    val bringIntoView = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     Box(
         modifier
+            .bringIntoViewRequester(bringIntoView)
             .size(w, h)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
@@ -575,7 +587,13 @@ fun OptionCard(
                 if (focused) Color.White else if (selected) ui.wp.accent else Color.White.copy(alpha = 0.25f),
                 shape,
             )
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) {
+                    // Preferences is taller than the screen; keep the highlighted card visible.
+                    scope.launch { runCatching { bringIntoView.bringIntoView() } }
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -705,7 +723,12 @@ fun SettingsScreen(
     nav: Nav,
     wallVersion: Int,
     wallStatus: String,
+    backupStatus: String,
+    focusReturn: String?,
+    onFocusReturnConsumed: () -> Unit,
     onChange: (LauncherSettings) -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onPickCustom: () -> Unit,
     onOpenHomeSettings: () -> Unit,
     onEditGreeting: (DayPart) -> Unit,
@@ -729,9 +752,24 @@ fun SettingsScreen(
         customThumb = pair.first
         bingThumb = pair.second
     }
-    LaunchedEffect(focusKick, thumbs.size) {
+    val customWallFocus = remember { FocusRequester() }
+    val greetingFocus = remember { List(DayPart.values().size) { FocusRequester() } }
+    val exportBackupFocus = remember { FocusRequester() }
+    val restoreBackupFocus = remember { FocusRequester() }
+    LaunchedEffect(focusKick) {
         delay(200)
-        runCatching { nav.content.requestFocus() }
+        val target = when {
+            focusReturn == "customWallpaper" -> customWallFocus
+            focusReturn == "backupExport" -> exportBackupFocus
+            focusReturn == "backupRestore" -> restoreBackupFocus
+            focusReturn?.startsWith("greeting:") == true -> {
+                val part = DayPart.values().firstOrNull { it.name == focusReturn.orEmpty().removePrefix("greeting:") }
+                part?.let { greetingFocus[it.ordinal] } ?: nav.content
+            }
+            else -> nav.content
+        }
+        runCatching { target.requestFocus() }
+        if (focusReturn != null) onFocusReturnConsumed()
     }
 
     val isBing = settings.wallSource == WallSource.Bing
@@ -755,7 +793,9 @@ fun SettingsScreen(
             ) { onChange(settings.copy(wallSource = WallSource.Bing)) }
             WallCard(
                 "My photo", customThumb, "+ Choose", isCustom,
-                (if (isCustom) Modifier.focusRequester(nav.content) else Modifier).dpad(up = nav.pill),
+                Modifier.focusRequester(customWallFocus)
+                    .then(if (isCustom) Modifier.focusRequester(nav.content) else Modifier)
+                    .dpad(up = nav.pill),
                 onPickCustom,
             )
             WALLPAPERS.forEachIndexed { i, w ->
@@ -943,6 +983,70 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(24.dp))
 
+        // Backup and restore
+        SectionTitle("Backup & restore", "Save or restore favourites and launcher settings as one file")
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            OptionCard(
+                selected = false,
+                w = 300.dp,
+                h = 92.dp,
+                modifier = Modifier.focusRequester(exportBackupFocus).dpad(left = nav.rail),
+                onClick = onExportBackup,
+            ) {
+                Row(
+                    Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)).padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text("Export setup", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Favourites and order, wallpaper, glass, theme, icon style, prayer card and ticker",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                        )
+                    }
+                }
+            }
+            OptionCard(
+                selected = false,
+                w = 300.dp,
+                h = 92.dp,
+                modifier = Modifier.focusRequester(restoreBackupFocus),
+                onClick = onRestoreBackup,
+            ) {
+                Row(
+                    Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)).padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text("Restore from file", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Choose a backup file and review it before anything changes",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                        )
+                    }
+                }
+            }
+        }
+        if (backupStatus.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                backupStatus,
+                color = Color.White.copy(alpha = 0.82f),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+
         // Greetings
         SectionTitle("Greetings", "Change the words on Home for each part of the day")
         val nowPart = dayPartFor(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
@@ -953,7 +1057,8 @@ fun SettingsScreen(
                     selected = dp == nowPart,
                     w = 180.dp,
                     h = 84.dp,
-                    modifier = if (gi == 0) toRail else Modifier,
+                    modifier = Modifier.focusRequester(greetingFocus[gi])
+                        .then(if (gi == 0) toRail else Modifier),
                     onClick = { onEditGreeting(dp) },
                 ) {
                     Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp)) {

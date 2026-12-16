@@ -75,7 +75,7 @@ val DEFAULT_GREETINGS: Map<DayPart, Greeting> = mapOf(
 enum class WallSource { Stock, Bing, Custom }
 
 enum class Screen { Home, Apps, Edit, Search, Settings, Gallery, Greeting }
-enum class Popup { None, Wifi, Inputs, Account }
+enum class Popup { None, Wifi, Inputs }
 
 private val HexShape: Shape = GenericShape { size, _ ->
     val cx = size.width / 2f

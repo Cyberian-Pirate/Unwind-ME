@@ -40,15 +40,8 @@ jobs:
           else
             echo "::warning::No signing key secret found. This APK will NOT install over an older one."
           fi
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
-        env:
-          UNWIND_KEYSTORE_PASSWORD: ${{ secrets.UNWIND_KEYSTORE_PASSWORD }}
-          UNWIND_KEY_ALIAS: ${{ secrets.UNWIND_KEY_ALIAS }}
-          UNWIND_KEY_PASSWORD: ${{ secrets.UNWIND_KEY_PASSWORD }}
-      - name: Build release APK (smoother)
+      - name: Build release APK
         run: gradle assembleRelease --no-daemon
-        continue-on-error: true
         env:
           UNWIND_KEYSTORE_PASSWORD: ${{ secrets.UNWIND_KEYSTORE_PASSWORD }}
           UNWIND_KEY_ALIAS: ${{ secrets.UNWIND_KEY_ALIAS }}
@@ -56,7 +49,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unwind-launcher-apk
-          path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: warn
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

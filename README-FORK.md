@@ -55,6 +55,15 @@ atau app kedua.
 - Preferences ada seksyen "Waktu solat": toggle kad, toggle ticker, dan
   butang "Benarkan banner solat" (hanya muncul bila overlay belum
   dibenarkan).
+- Preferences ada seksyen "Backup & restore" selepas "Waktu solat".
+  Export simpan favourites serta susunannya, sumber wallpaper, glass,
+  theme, icon style, kad solat, ticker, ayat Greetings dan tetapan
+  Home/dock berkaitan dalam satu fail zip di folder Downloads TV.
+  Restore guna pemilih fail (boleh capai Downloads dan USB), sahkan fail
+  dahulu, dan tunjuk amaran dengan fokus awal pada Cancel sebelum
+  sebarang tetapan diganti.
+- Bar atas Home tiada cip akaun Google. Permission GET_ACCOUNTS dan
+  READ_CONTACTS dibuang, dan android:allowBackup ditetapkan false.
 - Bila IconStyle Themed, tile yang tidak fokus kekal themed; tile yang
   fokus tunjuk ikon asal penuh warna. Bila IconStyle Original, semua
   tile kekal asal seperti dahulu.
@@ -67,8 +76,8 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
 1. Cipta repo GitHub baharu dan push semua fail fork ini.
 2. Build bermula automatik pada setiap push (atau dari tab Actions,
    "Run workflow").
-3. Muat turun APK dari Artifacts: `app-release.apk` (lebih lancar) atau
-   `app-debug.apk`.
+3. Muat turun APK release sahaja dari Artifacts: `app-release.apk`.
+   Workflow tidak lagi bina atau edar APK debug.
 4. Pilihan: tetapkan GitHub Secrets `UNWIND_KEYSTORE_B64`,
    `UNWIND_KEYSTORE_PASSWORD`, `UNWIND_KEY_ALIAS` dan
    `UNWIND_KEY_PASSWORD` supaya build seterusnya boleh install atas
@@ -99,14 +108,15 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
 - `BootReceiver.kt`: mula servis banner selepas reboot.
 - `MainActivity.kt`: mula servis banner, muat data solat dan berita,
   hantar ke HomeContent.
+- `Backup.kt`: export/restore satu fail dan dialog amaran restore.
 - `Screens.kt`: kad solat dan ticker dalam HomeContent, seksyen
-  "Waktu solat" dalam Preferences.
+  "Waktu solat" dan "Backup & restore" dalam Preferences.
 - `Components.kt`: Tile hantar status fokus kepada content; tile fokus
   tunjuk ikon asal bila IconStyle Themed.
 - `Model.kt`: setting `showPrayer` dan `showTicker` (default true).
 - `AndroidManifest.xml`: permission overlay, foreground service dan
   boot, daftar servis dan receiver.
-- `build.yml` dan `app-build.gradle.kts` tidak diubah.
+- `.github/workflows/build.yml`: bina dan edar APK release sahaja.
 
 ## Had yang diketahui
 

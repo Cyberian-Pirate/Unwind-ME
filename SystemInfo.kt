@@ -1,20 +1,14 @@
 package com.unwind.launcher
 
-import android.accounts.AccountManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.media.tv.TvContract
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
 import android.net.wifi.WifiManager
-import android.provider.ContactsContract
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 
 fun hasPerm(ctx: Context, perm: String): Boolean =
@@ -137,37 +131,6 @@ fun switchInput(ctx: Context, item: InputItem) {
     val uri = if (item.passthrough) TvContract.buildChannelUriForPassthroughInput(item.id)
     else TvContract.Channels.CONTENT_URI
     tryStart(ctx, Intent(Intent.ACTION_VIEW, uri))
-}
-
-// ---------- Google account ----------
-
-class AcctState(val emails: List<String>, val name: String?, val photo: ImageBitmap?)
-
-fun readAccount(ctx: Context): AcctState {
-    val emails = try {
-        AccountManager.get(ctx).getAccountsByType("com.google").map { it.name }
-    } catch (e: Exception) {
-        emptyList<String>()
-    }
-    var name: String? = null
-    var photo: ImageBitmap? = null
-    try {
-        val cols = arrayOf(ContactsContract.Profile.DISPLAY_NAME, ContactsContract.Profile.PHOTO_URI)
-        ctx.contentResolver.query(ContactsContract.Profile.CONTENT_URI, cols, null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                name = c.getString(0)?.takeIf { it.isNotBlank() }
-                val uri = c.getString(1)
-                if (uri != null) {
-                    photo = ctx.contentResolver.openInputStream(Uri.parse(uri))?.use {
-                        BitmapFactory.decodeStream(it)
-                    }?.asImageBitmap()
-                }
-            }
-        }
-    } catch (e: Exception) {
-        // no permission, or this TV has no profile card
-    }
-    return AcctState(emails, name, photo)
 }
 
 // ---------- Home screen replacement ----------

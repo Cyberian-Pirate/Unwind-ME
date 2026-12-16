@@ -125,8 +125,6 @@ fun launchApp(ctx: Context, app: AppEntry) {
 
 fun openSystemSettings(ctx: Context) = tryStart(ctx, Intent(Settings.ACTION_SETTINGS))
 fun openWifiSettings(ctx: Context) = tryStart(ctx, Intent(Settings.ACTION_WIFI_SETTINGS), Intent(Settings.ACTION_SETTINGS))
-fun openAccountSettings(ctx: Context) =
-    tryStart(ctx, Intent(Settings.ACTION_SYNC_SETTINGS), Intent(Settings.ACTION_SETTINGS))
 fun openHomeSettings(ctx: Context) =
     tryStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS), Intent(Settings.ACTION_SETTINGS))
 

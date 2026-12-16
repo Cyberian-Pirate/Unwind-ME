@@ -288,7 +288,7 @@ fun Tile(
             Spacer(Modifier.height(8.dp))
             Text(
                 label,
-                color = if (highlight || moving) ui.wp.accent else Color.White.copy(alpha = if (focused) 1f else 0.88f),
+                color = if (highlight || moving) ui.wp.accent else Color.White.copy(alpha = (if (focused) 1f else 0.88f) * ui.nightText),
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

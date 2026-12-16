@@ -57,13 +57,13 @@ fun GreetingText(g: Greeting, scale: Float = 1f, dateLine: String = "") {
             else -> dateLine
         }
         if (topLine.isNotBlank()) {
-            Text(topLine, color = Color.White.copy(alpha = 0.92f), fontSize = (15f * scale).sp, style = shadow)
+            Text(topLine, color = Color.White.copy(alpha = 0.92f * ui.nightText), fontSize = (15f * scale).sp, style = shadow)
             Spacer(Modifier.height((6f * scale).dp))
         }
         if (g.line1.isNotBlank()) {
             Text(
                 g.line1,
-                color = Color.White,
+                color = Color.White.copy(alpha = ui.nightText),
                 fontSize = (54f * scale).sp,
                 lineHeight = (56f * scale).sp,
                 fontWeight = FontWeight.Medium,

@@ -16,6 +16,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +45,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -63,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import java.util.Date
 
 // Pinned to Home the first time it runs (only apps that are installed show up).
@@ -119,7 +123,23 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun WallpaperLayer(wall: WallData?) {
+fun WallpaperLayer(wall: WallData?, night: Float = 0f, dim: NightDim = NightLevel.Standard.dim()) {
+    // Night mode darkens and cools the picture itself (red pulled down
+    // most), instead of laying a flat black sheet over the whole screen.
+    val filter = if (night > 0.005f) {
+        ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    1f - (1f - dim.wallR) * night, 0f, 0f, 0f, 0f,
+                    0f, 1f - (1f - dim.wallG) * night, 0f, 0f, 0f,
+                    0f, 0f, 1f - (1f - dim.wallB) * night, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+    } else {
+        null
+    }
     Crossfade(targetState = wall, animationSpec = tween(700), label = "wallpaper") { w ->
         if (w != null) {
             Image(
@@ -127,6 +147,7 @@ fun WallpaperLayer(wall: WallData?) {
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
+                colorFilter = filter,
             )
         } else {
             Box(
@@ -256,13 +277,25 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         }
 
     LaunchedEffect(tick) { apps = withContext(Dispatchers.Default) { loadApps(ctx) } }
-    // Prayer times: load once, then re-check every half hour (the cache
-    // itself only refetches from JAKIM when it is a day old).
+    // Prayer times: load once, then re-check every five minutes (the
+    // cache itself only refetches from JAKIM when it is a day old). The
+    // short interval keeps the card and night mode on the right day
+    // across midnight.
     LaunchedEffect(Unit) {
         prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx) }
         while (true) {
-            delay(30 * 60 * 1000L)
+            delay(5 * 60 * 1000L)
             prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx) }
+        }
+    }
+    // A minute clock for night mode, so the Isyak and Subuh edges are
+    // caught while Home sits open. Checking every 20 seconds keeps the
+    // edge inside the prayer minute without waking the TV often.
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(20_000L)
+            nowMillis = System.currentTimeMillis()
         }
     }
     // News: load once, then refresh every 10 minutes. A failed fetch keeps
@@ -480,8 +513,12 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     }
 
     fun applyRestore(backup: BackupData) {
-        settings = backup.settings
-        saveSettings(ctx, backup.settings)
+        // A backup carries night mode and its level, but not tonight's
+        // "Keep bright tonight" override, which belongs to this TV and
+        // this night only.
+        val restored = backup.settings.copy(nightBrightKey = settings.nightBrightKey)
+        settings = restored
+        saveSettings(ctx, restored)
         saved = backup.favourites
         prefs.edit().putString("favs", backup.favourites.joinToString(",")).apply()
         folderMap = backup.folderMap
@@ -559,7 +596,24 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         moveApp = null
     }
 
-    val ui = UiCtx(settings, wp, backdrops, rootSize)
+    // Night mode: the target flips at Isyak and Subuh, and the fraction
+    // eases over a few seconds so nobody watching sees a sudden switch.
+    // On first composition the fraction starts at the target, so opening
+    // Home at night is already dim instead of fading from bright.
+    val nowCal = remember(nowMillis, tick) { Calendar.getInstance() }
+    val nightDim = settings.nightLevel.dim()
+    val nightGoal = nightTarget(settings, prayerToday, nowCal)
+    val night by animateFloatAsState(
+        targetValue = nightGoal,
+        animationSpec = tween(durationMillis = 4000),
+        label = "nightMode",
+    )
+    val ui = UiCtx(
+        settings, wp, backdrops, rootSize,
+        night = night,
+        nightGlass = nightDim.glass * night,
+        nightText = 1f - (1f - nightDim.text) * night,
+    )
     val railSel = when (screen) {
         Screen.Home -> 0
         Screen.Search -> 1
@@ -620,7 +674,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         pendingRestore == null && menu == null && confirmUninstall == null
                 },
             ) {
-                WallpaperLayer(wall)
+                WallpaperLayer(wall, night, nightDim)
                 // Soft scrims keep text readable on any wallpaper (stronger on bright pictures)
                 Box(
                     Modifier.fillMaxSize().background(
@@ -671,6 +725,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     ) { launchApp(ctx, it) }
                     Screen.Settings -> SettingsScreen(
                         settings = settings,
+                        prayer = prayerToday,
+                        nightKey = nightKey(prayerToday, nowCal),
                         focusKick = focusKick,
                         nav = nav,
                         wallVersion = wallVersion,
@@ -730,7 +786,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                 ) { t ->
                     Text(
                         t,
-                        color = Color.White,
+                        color = Color.White.copy(alpha = ui.nightText),
                         fontSize = 24.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.SansSerif,
@@ -760,6 +816,16 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     reqs = railReqs,
                     toContent = contentReq,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 33.dp, top = 24.dp),
+                )
+            }
+
+            // A light cool veil over Home at night. Kept thin so text and
+            // the focused icon stay clear; the wallpaper and glass carry
+            // most of the dimming. Popups and menus draw above it.
+            if (night > 0.005f) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Color(0xFF0A1226).copy(alpha = nightDim.overlay * night)),
                 )
             }
 

@@ -50,6 +50,8 @@ class UnwindDreamService : DreamService() {
     private var density: Float = 1f
     private lateinit var content: LinearLayout
     private lateinit var bgImage: ImageView
+    private lateinit var nightDimView: View
+    private var nightSettings: LauncherSettings? = null
     private lateinit var dateView: TextView
     private lateinit var hijriView: TextView
     private lateinit var clockDigits: TextView
@@ -240,12 +242,33 @@ class UnwindDreamService : DreamService() {
         content.addView(prayerRow)
         content.addView(spacer(8))
         root.addView(content)
+        // Night mode dims the dream too. The layer sits above the
+        // content and fades in or out over a few seconds at the Isyak
+        // and Subuh edges; alpha 0 when night mode is off or daytime.
+        nightDimView = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(Color.rgb(6, 11, 24))
+            alpha = 0f
+        }
+        root.addView(nightDimView)
         return root
     }
 
     // ---------- updates ----------
 
+    private fun updateNightDim(now: Calendar) {
+        val s = nightSettings ?: return
+        val target = if (nightTarget(s, prayer, now) > 0f) s.nightLevel.dim().dream else 0f
+        if (kotlin.math.abs(nightDimView.alpha - target) > 0.01f) {
+            nightDimView.animate().alpha(target).setDuration(4000).start()
+        }
+    }
+
     private fun updateClock(now: Calendar) {
+        updateNightDim(now)
         dateView.text = dateFormat.format(now.time)
         hijriView.text = prayer?.hijri ?: ""
         hijriView.visibility = if (prayer?.hijri == null) View.GONE else View.VISIBLE
@@ -329,6 +352,7 @@ class UnwindDreamService : DreamService() {
             val freshWeather = loadWeather(this)
             runCatching { refreshBing(this) }
             val settings = loadSettings(this)
+            nightSettings = settings
             val wall = loadWallpaper(this, settings)
             var backdrop: Bitmap? = null
             var accent: Int? = null

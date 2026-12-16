@@ -139,6 +139,12 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
 - `Components.kt`: Tile hantar status fokus kepada content; tile fokus
   tunjuk ikon asal bila IconStyle Themed.
 - `Model.kt`: setting `showPrayer` dan `showTicker` (default true).
+- `NightMode.kt`: mod malam lepas Isyak hingga Subuh ikut waktu solat
+  JAKIM WLY01, tiga tahap malap Soft/Standard/Deep (Standard lalai),
+  peralihan perlahan 4 saat, override "Keep bright tonight" untuk satu
+  malam sahaja, screensaver ikut malap, banner solat kekal terang.
+  Default off; hidupkan di Preferences > Night mode. Setting mod malam
+  dan tahapnya masuk backup Fasa 1, override malam ini tidak.
 - `AndroidManifest.xml`: permission overlay, foreground service dan
   boot, daftar servis dan receiver.
 - `.github/workflows/build.yml`: bina dan edar APK release sahaja.

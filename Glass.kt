@@ -299,6 +299,12 @@ fun Modifier.glass(
                         )
                     }
                 }
+                // Night mode deepens the glass itself, whichever style is
+                // chosen, so cards stay readable over a bright wallpaper.
+                // Drawn under the focus ring so focus stays clear.
+                if (ui.nightGlass > 0.005f) {
+                    drawPath(path, Color(0xFF060B18).copy(alpha = ui.nightGlass.coerceIn(0f, 0.85f)))
+                }
                 if (p > 0.02f) {
                     drawPath(ring, Color.White.copy(alpha = min(1f, p)), style = Stroke(width = focusW))
                 }

@@ -74,6 +74,10 @@ val DEFAULT_GREETINGS: Map<DayPart, Greeting> = mapOf(
 /** Where the wallpaper comes from. */
 enum class WallSource { Stock, Bing, Custom }
 
+enum class NightLevel(val label: String) {
+    Soft("Soft"), Standard("Standard"), Deep("Deep"),
+}
+
 enum class Screen { Home, Apps, Edit, Search, Settings, Gallery, Greeting }
 enum class Popup { None, Wifi, Inputs }
 
@@ -130,6 +134,13 @@ data class LauncherSettings(
     val greetings: Map<DayPart, Greeting> = DEFAULT_GREETINGS,
     val showPrayer: Boolean = true,
     val showTicker: Boolean = true,
+    // Night mode dims Home from Isyak to Subuh. Off until Azuan turns it
+    // on, so an update never changes Home on its own. nightBrightKey is
+    // the one night "Keep bright tonight" applies to (see NightMode.kt);
+    // it is not part of a backup, because it expires after that night.
+    val nightMode: Boolean = false,
+    val nightLevel: NightLevel = NightLevel.Standard,
+    val nightBrightKey: String = "",
 )
 
 private inline fun <reified T : Enum<T>> parseEnum(s: String?, def: T): T =
@@ -151,6 +162,9 @@ fun loadSettings(ctx: Context): LauncherSettings {
         appsView = parseEnum(p.getString("appsView", null), d.appsView),
         showPrayer = p.getBoolean("showPrayer", d.showPrayer),
         showTicker = p.getBoolean("showTicker", d.showTicker),
+        nightMode = p.getBoolean("nightMode", d.nightMode),
+        nightLevel = parseEnum(p.getString("nightLevel", null), d.nightLevel),
+        nightBrightKey = p.getString("nightBrightKey", "") ?: "",
         greetings = DayPart.values().associateWith { part ->
             val parts = p.getString("greet_${part.name}", null)?.split(GREET_SEP)
             if (parts != null && parts.size == 3) Greeting(parts[0], parts[1], parts[2])
@@ -173,6 +187,9 @@ fun saveSettings(ctx: Context, s: LauncherSettings) {
         .putString("appsView", s.appsView.name)
         .putBoolean("showPrayer", s.showPrayer)
         .putBoolean("showTicker", s.showTicker)
+        .putBoolean("nightMode", s.nightMode)
+        .putString("nightLevel", s.nightLevel.name)
+        .putString("nightBrightKey", s.nightBrightKey)
         .also { e ->
             // Only greetings you changed are stored, so untouched ones keep following the defaults
             for (part in DayPart.values()) {
@@ -199,6 +216,12 @@ class UiCtx(
     val wp: Wp,
     val backdrops: Backdrops?,
     val size: IntSize,
+    // Night mode, already animated: 0 bright, 1 fully dimmed. The glass
+    // and text alphas are the level's values scaled by that fraction, so
+    // surfaces only need to read them.
+    val night: Float = 0f,
+    val nightGlass: Float = 0f,
+    val nightText: Float = 1f,
 )
 
 val LocalUi = compositionLocalOf<UiCtx> { error("UiCtx not provided") }

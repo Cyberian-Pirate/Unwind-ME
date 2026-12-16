@@ -294,7 +294,7 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
     ) {
         Text(
             "WAKTU SOLAT",
-            color = Color.White,
+            color = Color.White.copy(alpha = ui.nightText),
             fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 15.dp),
@@ -348,12 +348,12 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
                 ) {
                     Text(
                         name,
-                        color = if (isNext) ui.wp.dark else Color.White,
+                        color = if (isNext) ui.wp.dark else Color.White.copy(alpha = ui.nightText),
                         fontSize = 14.sp,
                     )
                     Text(
                         times[i],
-                        color = if (isNext) ui.wp.dark else Color.White,
+                        color = if (isNext) ui.wp.dark else Color.White.copy(alpha = ui.nightText),
                         fontSize = 14.sp,
                     )
                 }
@@ -364,9 +364,10 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
 
 @Composable
 fun NewsTicker(headlines: List<String>, modifier: Modifier) {
+    val ui = LocalUi.current
     val single = remember(headlines) { headlines.joinToString("  \u2022  ") }
     val doubled = remember(single) { "$single  \u2022  $single" }
-    val textStyle = TextStyle(fontSize = 11.sp, color = Color.White)
+    val textStyle = TextStyle(fontSize = 11.sp, color = Color.White.copy(alpha = ui.nightText))
     val measurer = rememberTextMeasurer()
     val singleW = remember(single) {
         if (single.isBlank()) 0f else measurer.measure(single, textStyle).size.width.toFloat()
@@ -421,7 +422,7 @@ fun NewsTicker(headlines: List<String>, modifier: Modifier) {
     ) {
         Text(
             "BREAKING NEWS  |  ",
-            color = Color.White,
+            color = Color.White.copy(alpha = ui.nightText),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -770,6 +771,8 @@ private fun LayoutGlyph(stacked: Boolean) {
 @Composable
 fun SettingsScreen(
     settings: LauncherSettings,
+    prayer: PrayerDay?,
+    nightKey: String,
     focusKick: Int,
     nav: Nav,
     wallVersion: Int,
@@ -1032,6 +1035,66 @@ fun SettingsScreen(
                 )
             }
         }
+        Spacer(Modifier.height(24.dp))
+
+        // Night mode
+        SectionTitle("Night mode", "Dims Home after Isyak until Subuh (Putrajaya times)")
+        ToggleCard(if (settings.nightMode) "Night mode on" else "Night mode off", settings.nightMode, toRail) {
+            onChange(settings.copy(nightMode = !settings.nightMode))
+        }
+        if (settings.nightMode) {
+            Spacer(Modifier.height(8.dp))
+            val isyak = prayer?.display?.getOrNull(4)
+            val subuh = prayer?.display?.getOrNull(0)
+            Text(
+                if (isyak != null && subuh != null) {
+                    "Isyak $isyak \u2192 Subuh $subuh"
+                } else {
+                    "Waiting for prayer times"
+                },
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 12.sp,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Dim level", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            NightLevel.values().forEachIndexed { ni, level ->
+                OptionCard(
+                    selected = settings.nightLevel == level,
+                    w = 140.dp,
+                    h = 56.dp,
+                    modifier = if (ni == 0) toRail else Modifier,
+                    onClick = { onChange(settings.copy(nightLevel = level)) },
+                ) {
+                    Text(
+                        level.label,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Tonight only", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        val keepBright = settings.nightBrightKey == nightKey
+        ToggleCard("Keep bright tonight", keepBright, toRail) {
+            onChange(settings.copy(nightBrightKey = if (keepBright) "" else nightKey))
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (keepBright) {
+                "Home stays bright tonight. Night mode resumes tomorrow night."
+            } else {
+                "Keep Home bright for tonight only; night mode resumes tomorrow."
+            },
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 12.sp,
+        )
         Spacer(Modifier.height(24.dp))
 
         // Backup and restore

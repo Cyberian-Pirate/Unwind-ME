@@ -69,6 +69,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Interval re-lock layer over a locked app. Translucent, so the
+             app stays dimly visible behind the glass question panel.
+             Not exported: only Unwind's own service starts it. -->
+        <activity
+            android:name=".TimesTableLockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.Unwind.Lock"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection" />
+
         <!-- 30-second prayer banner over any app, in this same app -->
         <service
             android:name=".PrayerBannerService"

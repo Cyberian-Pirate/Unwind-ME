@@ -141,6 +141,12 @@ data class LauncherSettings(
     val nightMode: Boolean = false,
     val nightLevel: NightLevel = NightLevel.Standard,
     val nightBrightKey: String = "",
+    // Times-table lock. Off until parents enable it and set a PIN, so an
+    // update never changes Home on its own. The PIN hash is stored
+    // separately (see TimesTableLock.kt) and never enters a backup.
+    val lockEnabled: Boolean = false,
+    val lockedApps: Set<String> = emptySet(),
+    val lockIntervalMinutes: Int = 30,
 )
 
 private inline fun <reified T : Enum<T>> parseEnum(s: String?, def: T): T =
@@ -165,6 +171,10 @@ fun loadSettings(ctx: Context): LauncherSettings {
         nightMode = p.getBoolean("nightMode", d.nightMode),
         nightLevel = parseEnum(p.getString("nightLevel", null), d.nightLevel),
         nightBrightKey = p.getString("nightBrightKey", "") ?: "",
+        lockEnabled = p.getBoolean("lockEnabled", d.lockEnabled),
+        lockedApps = p.getStringSet("lockedApps", emptySet())?.toSet() ?: emptySet(),
+        lockIntervalMinutes = p.getInt("lockIntervalMinutes", d.lockIntervalMinutes)
+            .takeIf { it in LOCK_INTERVAL_CHOICES } ?: d.lockIntervalMinutes,
         greetings = DayPart.values().associateWith { part ->
             val parts = p.getString("greet_${part.name}", null)?.split(GREET_SEP)
             if (parts != null && parts.size == 3) Greeting(parts[0], parts[1], parts[2])
@@ -190,6 +200,9 @@ fun saveSettings(ctx: Context, s: LauncherSettings) {
         .putBoolean("nightMode", s.nightMode)
         .putString("nightLevel", s.nightLevel.name)
         .putString("nightBrightKey", s.nightBrightKey)
+        .putBoolean("lockEnabled", s.lockEnabled)
+        .putStringSet("lockedApps", s.lockedApps)
+        .putInt("lockIntervalMinutes", s.lockIntervalMinutes)
         .also { e ->
             // Only greetings you changed are stored, so untouched ones keep following the defaults
             for (part in DayPart.values()) {

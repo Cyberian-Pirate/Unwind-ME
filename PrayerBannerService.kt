@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -39,6 +41,14 @@ class PrayerBannerService : Service() {
     private var bannerView: FrameLayout? = null
     private var bannerText: TextView? = null
     private var bannerScroll: Runnable? = null
+
+    // Times-table lock interval callbacks, one warning and one expiry
+    // per locked app session. Handler delays only: no polling, and the
+    // layer itself exists only when the interval actually ends.
+    private val lockCallbacks = mutableMapOf<String, MutableList<Runnable>>()
+    private var warningView: FrameLayout? = null
+    private var warningHide: Runnable? = null
+    private var screenOffReceiver: BroadcastReceiver? = null
 
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
@@ -81,15 +91,56 @@ class PrayerBannerService : Service() {
                 }
             }
         }.also { it.start() }
+        // A lock session never carries across TV sleep: screen off
+        // clears it, so the next open asks questions as usual.
+        screenOffReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                    cancelAllLockCallbacks()
+                    hideLockWarning()
+                    LockSessions.clearAll(this@PrayerBannerService)
+                }
+            }
+        }
+        runCatching {
+            registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
+        // If this process was restarted mid-session, pick the timers
+        // back up from their persisted deadlines.
+        for (session in LockSessions.validated(this).values) {
+            if (session.state == LockSessionState.Active) scheduleLock(session)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_LOCK_SCHEDULE -> {
+                val pkg = intent.getStringExtra(EXTRA_LOCK_PKG)
+                val session = pkg?.let { LockSessions.get(this, it) }
+                if (session != null && session.state == LockSessionState.Active) {
+                    scheduleLock(session)
+                }
+            }
+            ACTION_LOCK_PAUSE -> {
+                cancelAllLockCallbacks()
+                hideLockWarning()
+            }
+            ACTION_LOCK_CLEAR -> {
+                val pkg = intent.getStringExtra(EXTRA_LOCK_PKG)
+                if (pkg == null) cancelAllLockCallbacks() else cancelLockCallbacks(pkg)
+                hideLockWarning()
+            }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
         checkThread?.interrupt()
+        cancelAllLockCallbacks()
+        hideLockWarning()
+        screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenOffReceiver = null
         hideBanner()
         super.onDestroy()
     }
@@ -273,6 +324,152 @@ class PrayerBannerService : Service() {
             wm.removeView(bar)
         } catch (e: Exception) {
             // view already gone
+        }
+    }
+
+    // ---------- Times-table lock interval ----------
+
+    private fun cancelLockCallbacks(pkg: String) {
+        lockCallbacks.remove(pkg)?.forEach { mainHandler.removeCallbacks(it) }
+    }
+
+    private fun cancelAllLockCallbacks() {
+        for (callbacks in lockCallbacks.values) {
+            callbacks.forEach { mainHandler.removeCallbacks(it) }
+        }
+        lockCallbacks.clear()
+    }
+
+    private fun scheduleLock(session: LockSession) {
+        cancelLockCallbacks(session.pkg)
+        val remaining = session.deadlineElapsed - android.os.SystemClock.elapsedRealtime()
+        if (remaining <= 0L) {
+            expireLock(session.pkg, session.label, midnight = false)
+            return
+        }
+        val callbacks = mutableListOf<Runnable>()
+        // Gentle warning one minute before the questions return, in the
+        // same glass bar style as the prayer banner.
+        if (remaining > 65_000L) {
+            val warning = Runnable { showLockWarning(session.pkg) }
+            callbacks += warning
+            mainHandler.postDelayed(warning, remaining - 60_000L)
+        }
+        // Sessions never carry overnight: midnight ends the session even
+        // if interval time remains.
+        val untilMidnight = millisUntilMidnight()
+        val midnightFirst = untilMidnight < remaining
+        val expiry = Runnable {
+            expireLock(session.pkg, session.label, midnight = midnightFirst)
+        }
+        callbacks += expiry
+        mainHandler.postDelayed(expiry, minOf(remaining, untilMidnight))
+        lockCallbacks[session.pkg] = callbacks
+    }
+
+    private fun lockStillApplies(pkg: String): Boolean {
+        val settings = loadSettings(this)
+        return settings.lockEnabled && pkg in settings.lockedApps &&
+            settings.lockIntervalMinutes > 0
+    }
+
+    private fun showLockWarning(pkg: String) {
+        val session = LockSessions.get(this, pkg) ?: return
+        if (session.state != LockSessionState.Active || !lockStillApplies(pkg)) return
+        if (!Settings.canDrawOverlays(this) || warningView != null) return
+        try {
+            val settings = loadSettings(this)
+            val wp = WALLPAPERS.getOrElse(settings.wallpaper) { WALLPAPERS[0] }
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val bar = FrameLayout(this).apply {
+                background = bannerBackground(wp.tint, settings.glass)
+            }
+            val text = TextView(this).apply {
+                setText("1 minute left · questions return soon")
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setSingleLine(true)
+                gravity = Gravity.CENTER
+                setPadding(dp(18f), 0, dp(18f), 0)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+            bar.addView(text)
+            val lp = WindowManager.LayoutParams(
+                dp(380f),
+                dp(36f),
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT,
+            )
+            lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            // Below the prayer banner if both happen to be up together.
+            lp.y = if (bannerView != null) dp(58f) else dp(16f)
+            wm.addView(bar, lp)
+            warningView = bar
+            val hide = Runnable { hideLockWarning() }
+            warningHide = hide
+            mainHandler.postDelayed(hide, 10_000)
+        } catch (e: Exception) {
+            hideLockWarning()
+        }
+    }
+
+    private fun hideLockWarning() {
+        warningHide?.let { mainHandler.removeCallbacks(it) }
+        warningHide = null
+        val bar = warningView ?: return
+        warningView = null
+        try {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm.removeView(bar)
+        } catch (e: Exception) {
+            // view already gone
+        }
+    }
+
+    private fun expireLock(pkg: String, label: String, midnight: Boolean) {
+        cancelLockCallbacks(pkg)
+        hideLockWarning()
+        if (!lockStillApplies(pkg)) {
+            LockSessions.clear(this, pkg)
+            return
+        }
+        val session = LockSessions.get(this, pkg)
+        if (session != null) {
+            if (session.state != LockSessionState.Active) return
+            val remaining = session.deadlineElapsed - android.os.SystemClock.elapsedRealtime()
+            if (!midnight && remaining > 1_000L) {
+                // Stale callback from an earlier schedule; the live
+                // deadline is what counts.
+                scheduleLock(session)
+                return
+            }
+            LockSessions.markExpired(this, pkg)
+        } else if (!midnight) {
+            return
+        }
+        val settings = loadSettings(this)
+        try {
+            startActivity(
+                Intent(this, TimesTableLockActivity::class.java)
+                    .putExtra(EXTRA_LOCK_PKG, pkg)
+                    .putExtra(EXTRA_LOCK_LABEL, label)
+                    .putExtra(EXTRA_LOCK_INTERVAL, settings.lockIntervalMinutes)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                    ),
+            )
+        } catch (e: Exception) {
+            // No overlay permission or the system refused the launch.
+            // The session stays expired, so questions are asked on the
+            // next open from Unwind instead.
+            android.util.Log.w("UnwindLock", "re-lock layer could not start", e)
         }
     }
 }

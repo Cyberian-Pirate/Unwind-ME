@@ -181,6 +181,7 @@ fun Tile(
     modifier: Modifier,
     onClick: () -> Unit,
     highlight: Boolean = false,
+    locked: Boolean = false,
     onFocus: () -> Unit = {},
     forceName: Boolean = false,
     moving: Boolean = false,
@@ -283,6 +284,27 @@ fun Tile(
                     .glass(shape, focused || moving),
                 contentAlignment = Alignment.Center,
             ) { content(this, d, focused || moving) }
+            // Small lock badge so parents can see which apps ask
+            // times-table questions before they open.
+            if (locked) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 5.dp, y = (-5).dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(ui.wp.accent, CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = ui.wp.dark,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
         if (ui.settings.showNames || forceName) {
             Spacer(Modifier.height(8.dp))

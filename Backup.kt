@@ -91,6 +91,11 @@ private fun settingsJson(s: LauncherSettings): JSONObject {
         .put("showTicker", s.showTicker)
         .put("nightMode", s.nightMode)
         .put("nightLevel", s.nightLevel.name)
+        // Lock choices travel in the backup; the parent PIN and its hash
+        // never do, so a backup file cannot become a way past the lock.
+        .put("lockEnabled", s.lockEnabled)
+        .put("lockedApps", JSONArray(s.lockedApps.sorted()))
+        .put("lockIntervalMinutes", s.lockIntervalMinutes)
         .put("greetings", greetings)
 }
 
@@ -224,6 +229,17 @@ private fun parseSettings(json: JSONObject): LauncherSettings {
         showTicker = json.optBoolean("showTicker", d.showTicker),
         nightMode = json.optBoolean("nightMode", d.nightMode),
         nightLevel = backupEnum(json.optString("nightLevel"), d.nightLevel),
+        lockEnabled = json.optBoolean("lockEnabled", d.lockEnabled),
+        lockedApps = run {
+            val arr = json.optJSONArray("lockedApps") ?: JSONArray()
+            val out = LinkedHashSet<String>()
+            for (i in 0 until minOf(arr.length(), MAX_FAVOURITES)) {
+                cleanPackage(arr.optString(i))?.let { out.add(it) }
+            }
+            out
+        },
+        lockIntervalMinutes = json.optInt("lockIntervalMinutes", d.lockIntervalMinutes)
+            .takeIf { it in LOCK_INTERVAL_CHOICES } ?: d.lockIntervalMinutes,
     )
 }
 
@@ -346,7 +362,8 @@ fun RestoreWarningDialog(
             Spacer(Modifier.height(16.dp))
             Text(
                 "This will replace your current favourites and order, wallpaper, glass, theme, " +
-                    "icon style, prayer card and ticker settings.",
+                    "icon style, prayer card, ticker and times-table lock settings. " +
+                    "The parent PIN is not in the backup and is not changed.",
                 color = Color.White.copy(alpha = 0.9f),
                 fontSize = 14.sp,
                 lineHeight = 19.sp,

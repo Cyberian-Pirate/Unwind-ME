@@ -107,6 +107,7 @@ private fun HomeTile(
     app: AppEntry?,
     modifier: Modifier,
     moving: Boolean = false,
+    locked: Boolean = false,
     onLaunch: (AppEntry) -> Unit,
     onAdd: () -> Unit,
     onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
@@ -118,6 +119,7 @@ private fun HomeTile(
             modifier,
             onClick = { onLaunch(app) },
             moving = moving,
+            locked = locked,
             onLongPress = if (onMenu == null) null else { anchor -> onMenu(app, anchor) },
         ) { d, focused -> AppGlyph(app, d, focused) }
     } else {
@@ -137,6 +139,7 @@ fun HomeContent(
     dateLine: String = "",
     movingPkg: String? = null,
     focusIndex: Int = 0,
+    lockedApps: Set<String> = emptySet(),
     onLaunch: (AppEntry) -> Unit,
     onAdd: () -> Unit,
     onMenu: (AppEntry, Int, TileAnchor) -> Unit = { _, _, _ -> },
@@ -215,6 +218,7 @@ fun HomeContent(
                                 Modifier.focusRequester(reqFor(i))
                                     .dpad(left = if (i == 0) nav.rail else null, up = nav.pill),
                                 moving = app != null && app.pkg == movingPkg,
+                                locked = app != null && app.pkg in lockedApps,
                                 onLaunch = onLaunch,
                                 onAdd = onAdd,
                                 onMenu = { a, anchor -> onMenu(a, i, anchor) },
@@ -248,6 +252,7 @@ fun HomeContent(
                                         Modifier.focusRequester(reqFor(index))
                                             .dpad(left = if (ci == 0) nav.rail else null, up = if (ri == 0) nav.pill else null),
                                         moving = app != null && app.pkg == movingPkg,
+                                        locked = app != null && app.pkg in lockedApps,
                                         onLaunch = onLaunch,
                                         onAdd = onAdd,
                                         onMenu = { a, anchor -> onMenu(a, index, anchor) },
@@ -463,6 +468,7 @@ fun AppGrid(
     favs: Set<String>,
     focusKick: Int,
     nav: Nav,
+    lockedApps: Set<String> = emptySet(),
     onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
     onClick: (AppEntry) -> Unit,
 ) {
@@ -495,6 +501,7 @@ fun AppGrid(
                         ),
                     onClick = { onClick(app) },
                     highlight = isFav,
+                    locked = app.pkg in lockedApps,
                     forceName = true,
                     // The favorites editor already toggles with OK, so the
                     // long-press menu only lives on the plain All apps grid.
@@ -534,6 +541,7 @@ fun SearchScreen(
     apps: List<AppEntry>,
     focusKick: Int,
     nav: Nav,
+    lockedApps: Set<String> = emptySet(),
     onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
     onLaunch: (AppEntry) -> Unit,
 ) {
@@ -600,6 +608,7 @@ fun SearchScreen(
                             app.label,
                             Modifier.dpad(up = nav.pill),
                             onClick = { onLaunch(app) },
+                            locked = app.pkg in lockedApps,
                             forceName = true,
                             onLongPress = if (onMenu == null) null else { anchor -> onMenu(app, anchor) },
                         ) { d, focused -> AppGlyph(app, d, focused) }
@@ -771,6 +780,8 @@ private fun LayoutGlyph(stacked: Boolean) {
 @Composable
 fun SettingsScreen(
     settings: LauncherSettings,
+    apps: List<AppEntry>,
+    pinSet: Boolean,
     prayer: PrayerDay?,
     nightKey: String,
     focusKick: Int,
@@ -781,6 +792,11 @@ fun SettingsScreen(
     focusReturn: String?,
     onFocusReturnConsumed: () -> Unit,
     onChange: (LauncherSettings) -> Unit,
+    onLockToggle: () -> Unit,
+    onPickLockedApps: () -> Unit,
+    onParentPin: () -> Unit,
+    onLockInterval: (Int) -> Unit,
+    onForgotPin: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onPickCustom: () -> Unit,
@@ -1097,6 +1113,157 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(24.dp))
 
+        // Times-table lock
+        SectionTitle(
+            "Times-table lock",
+            "Questions before locked apps open, and again after the interval",
+        )
+        ToggleCard(
+            if (settings.lockEnabled) "Times-table lock on" else "Times-table lock off",
+            settings.lockEnabled,
+            toRail,
+        ) { onLockToggle() }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            when {
+                !pinSet -> "Set a parent PIN first, then choose which apps are locked."
+                settings.lockedApps.isEmpty() -> "No apps are locked yet."
+                else -> "Locked apps ask questions first. A small lock marks them on Home."
+            },
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(14.dp))
+        val lockedNames = apps.filter { it.pkg in settings.lockedApps }.map { it.label }
+        OptionCard(
+            selected = false,
+            w = 560.dp,
+            h = 64.dp,
+            modifier = toRail,
+            onClick = onPickLockedApps,
+        ) {
+            Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                Text("Locked apps", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (lockedNames.isEmpty()) "None chosen" else lockedNames.joinToString(" · "),
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                "›",
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 22.sp,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        OptionCard(
+            selected = false,
+            w = 560.dp,
+            h = 64.dp,
+            modifier = toRail,
+            onClick = onParentPin,
+        ) {
+            Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                Text("Parent PIN", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (pinSet) "Set · digits stay hidden as you type" else "Not set · digits stay hidden as you type",
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 12.sp,
+                )
+            }
+            Text(
+                "›",
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 22.sp,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            OptionCard(selected = false, w = 273.dp, h = 64.dp, modifier = toRail, onClick = {}) {
+                Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                    Text("Questions", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "10 questions · pass mark 8 correct",
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            OptionCard(selected = false, w = 273.dp, h = 64.dp, onClick = {}) {
+                Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                    Text("Times tables", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "2 to 12, random each time",
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Lock again after", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Per locked app session · 10 new questions to continue",
+            color = Color.White.copy(alpha = 0.75f),
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LOCK_INTERVAL_CHOICES.forEachIndexed { i, minutes ->
+                OptionCard(
+                    selected = settings.lockIntervalMinutes == minutes,
+                    w = 104.dp,
+                    h = 52.dp,
+                    modifier = if (i == 0) toRail else Modifier,
+                    onClick = { onLockInterval(minutes) },
+                ) {
+                    Text(
+                        if (minutes == 0) "Off" else "$minutes min",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+        }
+        if (settings.lockIntervalMinutes > 0 && !Settings.canDrawOverlays(ctx)) {
+            Spacer(Modifier.height(14.dp))
+            ActionCard("Allow overlay for interval lock", toRail, 320.dp) {
+                ctx.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + ctx.packageName),
+                    ),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Without overlay permission, questions are asked on the next open instead of over the app.",
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 12.sp,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "YouTube Kids is a profile inside the YouTube app. Use YouTube's own parent code to guard profile switching.",
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.width(560.dp),
+        )
+        if (pinSet) {
+            Spacer(Modifier.height(12.dp))
+            ActionCard("Forgot parent PIN?", toRail, 240.dp, onForgotPin)
+        }
+        Spacer(Modifier.height(24.dp))
+
         // Backup and restore
         SectionTitle("Backup & restore", "Save or restore favourites and launcher settings as one file")
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1116,7 +1283,7 @@ fun SettingsScreen(
                     Column {
                         Text("Export setup", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Favourites and order, wallpaper, glass, theme, icon style, prayer card and ticker",
+                            "Favourites and order, wallpaper, glass, theme, icon style, prayer card, ticker and times-table lock (not the parent PIN)",
                             color = Color.White.copy(alpha = 0.78f),
                             fontSize = 11.sp,
                             lineHeight = 14.sp,

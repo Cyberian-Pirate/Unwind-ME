@@ -87,6 +87,14 @@ private class MenuState(
     val fromHome: Boolean,
 )
 
+/** A Preferences change that needs the parent PIN first. */
+private sealed class LockSettingsAction {
+    object Toggle : LockSettingsAction()
+    object PickApps : LockSettingsAction()
+    object Restore : LockSettingsAction()
+    class Interval(val minutes: Int) : LockSettingsAction()
+}
+
 /** A favourite being moved along the Home row; [current] is shown live, [original] is the cancel target. */
 private class Reorder(
     val pkg: String,
@@ -214,6 +222,18 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     var swallowOk by remember { mutableStateOf(false) }
     // Which Home tile focus returns to when the menu closes
     var homeFocusIndex by remember { mutableIntStateOf(0) }
+    // Times-table lock: the app waiting on questions, and the parent
+    // PIN / locked-apps dialogs over Preferences.
+    var lockApp by remember { mutableStateOf<AppEntry?>(null) }
+    var pinFlow by remember { mutableStateOf<PinFlow?>(null) }
+    var pinFlowTitle by remember { mutableStateOf("Parent PIN") }
+    var pendingLockAction by remember { mutableStateOf<LockSettingsAction?>(null) }
+    var showLockedAppsPicker by remember { mutableStateOf(false) }
+    var showForgotPin by remember { mutableStateOf(false) }
+    var pinSetTick by remember { mutableIntStateOf(0) }
+    val pinSet = remember(pinSetTick, settings) { ParentPin.isSet(ctx) }
+    val lockOverlayOpen = lockApp != null || pinFlow != null ||
+        showLockedAppsPicker || showForgotPin
 
     val wp = wall?.wp ?: WALLPAPERS[settings.wallpaper.coerceIn(0, WALLPAPERS.lastIndex)]
     val storagePerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
@@ -234,8 +254,18 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permTick++ }
 
     fun updateSettings(s: LauncherSettings) {
+        val old = settings
         settings = s
         saveSettings(ctx, s)
+        // Turning the lock off, setting the interval to Off, or
+        // unlocking an app ends its session straight away.
+        if ((old.lockEnabled && !s.lockEnabled) ||
+            (old.lockIntervalMinutes > 0 && s.lockIntervalMinutes <= 0)
+        ) {
+            LockSessions.clearAll(ctx)
+        } else {
+            for (pkg in old.lockedApps - s.lockedApps) LockSessions.clear(ctx, pkg)
+        }
     }
 
     fun applyPicked(uri: Uri) {
@@ -276,7 +306,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             }
         }
 
-    LaunchedEffect(tick) { apps = withContext(Dispatchers.Default) { loadApps(ctx) } }
+    LaunchedEffect(tick) {
+        // Unwind is in front, so no locked app is counting down.
+        LockSessions.pauseAll(ctx)
+        apps = withContext(Dispatchers.Default) { loadApps(ctx) }
+    }
     // Prayer times: load once, then re-check every five minutes (the
     // cache itself only refetches from JAKIM when it is a day old). The
     // short interval keeps the card and night mode on the right day
@@ -318,6 +352,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         if (homeTick > 0) {
             screen = Screen.Home
             popup = Popup.None
+            lockApp = null
+            pinFlow = null
+            pendingLockAction = null
+            showLockedAppsPicker = false
+            showForgotPin = false
             menu = null
             confirmUninstall = null
             reorder = null
@@ -469,6 +508,57 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         return items
     }
 
+    // ---------- Times-table lock ----------
+
+    fun requestLaunch(app: AppEntry) {
+        if (!settings.lockEnabled || app.pkg !in settings.lockedApps) {
+            launchApp(ctx, app)
+            return
+        }
+        // A force-stopped app counts as closed: its remaining interval
+        // does not carry into the next open.
+        val stopped = runCatching {
+            val flags = ctx.packageManager.getApplicationInfo(app.pkg, 0).flags
+            flags and android.content.pm.ApplicationInfo.FLAG_STOPPED != 0
+        }.getOrDefault(false)
+        if (stopped) LockSessions.clear(ctx, app.pkg)
+        if (!stopped && LockSessions.hasTimeLeft(ctx, app.pkg) &&
+            LockSessions.resume(ctx, app.pkg)
+        ) {
+            launchApp(ctx, app)
+        } else {
+            lockApp = app
+        }
+    }
+
+    fun executeLockAction(action: LockSettingsAction) {
+        when (action) {
+            LockSettingsAction.Toggle -> {
+                val enabling = !settings.lockEnabled
+                updateSettings(settings.copy(lockEnabled = enabling))
+                if (enabling && settings.lockedApps.isEmpty()) {
+                    showLockedAppsPicker = true
+                }
+            }
+            LockSettingsAction.PickApps -> showLockedAppsPicker = true
+            LockSettingsAction.Restore -> openRestorePicker()
+            is LockSettingsAction.Interval ->
+                updateSettings(settings.copy(lockIntervalMinutes = action.minutes))
+        }
+    }
+
+    fun requireParentPin(action: LockSettingsAction, title: String) {
+        if (ParentPin.isSet(ctx)) {
+            pendingLockAction = action
+            pinFlowTitle = title
+            pinFlow = PinFlow.Verify
+        } else {
+            // First setup: choose the PIN, then carry on with the action.
+            pendingLockAction = action
+            pinFlow = PinFlow.Setup
+        }
+    }
+
     fun requestLocation() {
         locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
     }
@@ -519,6 +609,12 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         val restored = backup.settings.copy(nightBrightKey = settings.nightBrightKey)
         settings = restored
         saveSettings(ctx, restored)
+        // Sessions belong to this TV and this day, never to a backup.
+        // The parent PIN is not in the backup either: an existing PIN
+        // on this TV stays, and a TV without one sets a new PIN in
+        // Preferences before parents can bypass.
+        LockSessions.clearAll(ctx)
+        pinSetTick++
         saved = backup.favourites
         prefs.edit().putString("favs", backup.favourites.joinToString(",")).apply()
         folderMap = backup.folderMap
@@ -528,7 +624,15 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         pendingRestore = null
         settingsFocusReturn = "backupRestore"
         focusKick++
-        Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            ctx,
+            if (restored.lockEnabled && !ParentPin.isSet(ctx)) {
+                "Backup restored. Set a parent PIN in Times-table lock."
+            } else {
+                "Backup restored"
+            },
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     fun openGallery() {
@@ -555,7 +659,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         focusKick++
     }
 
-    BackHandler(enabled = screen != Screen.Home && pendingRestore == null) {
+    BackHandler(enabled = screen != Screen.Home && pendingRestore == null && !lockOverlayOpen) {
         val returningToSettings = screen == Screen.Gallery || screen == Screen.Greeting
         screen = if (returningToSettings) Screen.Settings else Screen.Home
         if (returningToSettings) focusKick++
@@ -575,7 +679,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // When Unwind is the Home app, Back on the Home page does nothing (it shouldn't close the launcher)
     BackHandler(
         enabled = isHome && screen == Screen.Home && popup == Popup.None &&
-            menu == null && reorder == null && confirmUninstall == null,
+            menu == null && reorder == null && confirmUninstall == null && !lockOverlayOpen,
     ) { }
     BackHandler(enabled = popup != Popup.None) { closePopup() }
 
@@ -671,7 +775,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             Box(
                 Modifier.fillMaxSize().focusProperties {
                     canFocus = popup == Popup.None && !showIntro && moveApp == null &&
-                        pendingRestore == null && menu == null && confirmUninstall == null
+                        pendingRestore == null && menu == null && confirmUninstall == null &&
+                        !lockOverlayOpen
                 },
             ) {
                 WallpaperLayer(wall, night, nightDim)
@@ -697,7 +802,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         dateLine = dateLine,
                         movingPkg = reorder?.pkg,
                         focusIndex = homeFocusIndex,
-                        onLaunch = { launchApp(ctx, it) },
+                        lockedApps = if (settings.lockEnabled) settings.lockedApps else emptySet(),
+                        onLaunch = { requestLaunch(it) },
                         onAdd = { screen = Screen.Edit },
                         onMenu = { app, index, anchor -> openMenu(app, anchor, fromHome = true, homeIndex = index) },
                     )
@@ -709,22 +815,27 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             focusKick = focusKick,
                             nav = nav,
                             onOpenFolder = { openFolder = it },
-                            onLaunch = { launchApp(ctx, it) },
+                            lockedApps = if (settings.lockEnabled) settings.lockedApps else emptySet(),
+                            onLaunch = { requestLaunch(it) },
                             onMove = { moveApp = it },
                         )
                     } else {
                         AppGrid(
                             apps, false, favPkgs.toSet(), focusKick, nav,
+                            lockedApps = if (settings.lockEnabled) settings.lockedApps else emptySet(),
                             onMenu = { app, anchor -> openMenu(app, anchor, fromHome = false) },
-                        ) { launchApp(ctx, it) }
+                        ) { requestLaunch(it) }
                     }
                     Screen.Edit -> AppGrid(apps, true, favPkgs.toSet(), focusKick, nav) { toggleFav(it.pkg) }
                     Screen.Search -> SearchScreen(
                         apps, focusKick, nav,
+                        lockedApps = if (settings.lockEnabled) settings.lockedApps else emptySet(),
                         onMenu = { app, anchor -> openMenu(app, anchor, fromHome = false) },
-                    ) { launchApp(ctx, it) }
+                    ) { requestLaunch(it) }
                     Screen.Settings -> SettingsScreen(
                         settings = settings,
+                        apps = apps,
+                        pinSet = pinSet,
                         prayer = prayerToday,
                         nightKey = nightKey(prayerToday, nowCal),
                         focusKick = focusKick,
@@ -735,8 +846,44 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         focusReturn = settingsFocusReturn,
                         onFocusReturnConsumed = { settingsFocusReturn = null },
                         onChange = { updateSettings(it) },
+                        onLockToggle = {
+                            requireParentPin(LockSettingsAction.Toggle, "Parent PIN")
+                        },
+                        onPickLockedApps = {
+                            requireParentPin(LockSettingsAction.PickApps, "Parent PIN")
+                        },
+                        onParentPin = {
+                            pendingLockAction = null
+                            pinFlow = if (ParentPin.isSet(ctx)) PinFlow.Change else PinFlow.Setup
+                        },
+                        onLockInterval = { minutes ->
+                            if (minutes != settings.lockIntervalMinutes) {
+                                if (ParentPin.isSet(ctx)) {
+                                    requireParentPin(
+                                        LockSettingsAction.Interval(minutes),
+                                        "Parent PIN",
+                                    )
+                                } else {
+                                    updateSettings(
+                                        settings.copy(lockIntervalMinutes = minutes),
+                                    )
+                                }
+                            }
+                        },
+                        onForgotPin = { showForgotPin = true },
                         onExportBackup = { exportBackup() },
-                        onRestoreBackup = { openRestorePicker() },
+                        onRestoreBackup = {
+                            // A restore could otherwise switch the lock
+                            // off, so it needs the parent PIN while the
+                            // lock is in use.
+                            if (ParentPin.isSet(ctx) &&
+                                (settings.lockEnabled || settings.lockedApps.isNotEmpty())
+                            ) {
+                                requireParentPin(LockSettingsAction.Restore, "Parent PIN")
+                            } else {
+                                openRestorePicker()
+                            }
+                        },
                         onPickCustom = {
                             if (customFile(ctx).exists() && settings.wallSource != WallSource.Custom) {
                                 updateSettings(settings.copy(wallSource = WallSource.Custom))
@@ -905,6 +1052,81 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             ),
                         )
                     }
+                }
+            }
+
+            lockApp?.let { app ->
+                TimesTableLockDialog(
+                    appLabel = app.label,
+                    appIcon = app.icon,
+                    intervalMinutes = settings.lockIntervalMinutes,
+                    relock = false,
+                    pinSet = pinSet,
+                    onPass = {
+                        lockApp = null
+                        LockSessions.start(
+                            ctx, app.pkg, app.label, settings.lockIntervalMinutes,
+                        )
+                        launchApp(ctx, app)
+                    },
+                    onCancel = {
+                        lockApp = null
+                        focusKick++
+                    },
+                )
+            }
+
+            pinFlow?.let { flow ->
+                ParentPinFlowDialog(
+                    flow = flow,
+                    title = pinFlowTitle,
+                    onVerify = { ParentPin.verify(ctx, it) },
+                    onComplete = { newPin ->
+                        if (newPin != null) {
+                            ParentPin.set(ctx, newPin)
+                            pinSetTick++
+                            if (flow == PinFlow.Change) {
+                                Toast.makeText(
+                                    ctx, "Parent PIN changed", Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        pinFlow = null
+                        val action = pendingLockAction
+                        pendingLockAction = null
+                        if (action != null) executeLockAction(action) else focusKick++
+                    },
+                    onCancel = {
+                        pinFlow = null
+                        pendingLockAction = null
+                        focusKick++
+                    },
+                )
+            }
+
+            if (showLockedAppsPicker) {
+                LockedAppsPickerDialog(
+                    apps = apps,
+                    lockedApps = settings.lockedApps,
+                    onToggle = { pkg ->
+                        val next = if (pkg in settings.lockedApps) {
+                            settings.lockedApps - pkg
+                        } else {
+                            settings.lockedApps + pkg
+                        }
+                        updateSettings(settings.copy(lockedApps = next))
+                    },
+                    onDone = {
+                        showLockedAppsPicker = false
+                        focusKick++
+                    },
+                )
+            }
+
+            if (showForgotPin) {
+                ForgotPinDialog {
+                    showForgotPin = false
+                    focusKick++
                 }
             }
 

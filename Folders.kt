@@ -129,6 +129,7 @@ fun AppFolders(
     focusKick: Int,
     nav: Nav,
     onOpenFolder: (String?) -> Unit,
+    lockedApps: Set<String> = emptySet(),
     onLaunch: (AppEntry) -> Unit,
     onMove: (AppEntry) -> Unit,
 ) {
@@ -191,6 +192,7 @@ fun AppFolders(
                                 up = if (i < columns) nav.pill else null,
                             ),
                         onClick = { onLaunch(app) },
+                        locked = app.pkg in lockedApps,
                         forceName = true,
                         // Inside a folder, holding OK keeps its old job:
                         // move the app to another folder.

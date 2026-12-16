@@ -87,6 +87,34 @@ atau app kedua.
   dicache pada 256px supaya tajam selepas panel 4K upscale UI 1080p.
   Rim glass dan gelang fokus dilukis semula di atas ikon. Tile mini
   dalam kad folder tidak berubah.
+- Kunci sifir (times-table lock) dalam Preferences, default off.
+  Parents hidupkan, set PIN 4 digit dan pilih app berkunci (badge
+  mangga kecil pada tile). Buka app berkunci dari Home, All apps,
+  Search atau folder akan tanya 10 soalan sifir rawak 2 hingga 12;
+  lulus sekurang-kurangnya 8 betul, kurang dari itu mula semula
+  dengan set baharu. Tiada timer soalan dan tiada had percubaan.
+  Jawapan boleh ditaip dengan kekunci nombor remote atau pad nombor
+  atas skrin. Parents langkau dengan PIN; digit PIN tidak dipaparkan
+  langsung semasa ditaip, hanya titik yang terisi. PIN disimpan
+  sebagai hash bersalt (PBKDF2), tukar PIN perlu PIN semasa, dan PIN
+  atau hashnya tidak masuk backup. Jika PIN terlupa, tiada kod
+  rahsia: clear data app Unwind dalam tetapan Android dengan akses
+  fizikal pada TV, kemudian set PIN baharu (backup boleh pulihkan
+  favourites dan tetapan, bukan PIN).
+- Interval kunci semula boleh dipilih dalam Preferences: Off, 15,
+  30, 45 atau 60 minit (lalai 30), setiap sesi app berkunci
+  berasingan. Timer hanya berjalan semasa app itu di depan; balik
+  ke Unwind menghentikannya sementara dan baki masa sambung pada
+  buka semula hari yang sama. Banner lembut muncul 1 minit sebelum
+  tamat, kemudian lapisan sifir muncul atas app itu: 10 soalan
+  baharu untuk interval seterusnya, PIN parents langkau dan mula
+  interval baharu. Tekan Home atau Back masa kunci semula tidak
+  reset interval; app kekal berkunci dan soalan ditanya pada buka
+  semula. Sesi tidak dibawa merentas malam, tidur TV, reboot atau
+  app yang di-force-stop. Senarai app berkunci dan tetapan kunci
+  masuk backup Fasa 1; PIN tidak. Tiada servis atau thread baharu:
+  timer guna Handler dalam servis banner solat sedia ada, dan
+  lapisan soalan hanya wujud semasa ditunjuk.
 
 ## Cara build (GitHub Actions)
 
@@ -145,6 +173,11 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
   malam sahaja, screensaver ikut malap, banner solat kekal terang.
   Default off; hidupkan di Preferences > Night mode. Setting mod malam
   dan tahapnya masuk backup Fasa 1, override malam ini tidak.
+- `TimesTableLock.kt`: kunci sifir, PIN parents hash bersalt dengan
+  digit tersembunyi, sesi interval setiap app, dialog soalan/PIN,
+  pemilih app berkunci dan aktiviti lapisan kunci semula atas app.
+  `PrayerBannerService.kt` turut pegang callback timer interval dan
+  banner amaran 1 minit, jadi tiada servis baharu.
 - `AndroidManifest.xml`: permission overlay, foreground service dan
   boot, daftar servis dan receiver.
 - `.github/workflows/build.yml`: bina dan edar APK release sahaja.
@@ -161,3 +194,12 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
 - Ikon yang hanya sediakan aset resolusi kecil tetap tidak boleh jadi
   lebih tajam daripada sumbernya; full-bleed dan cache 256px hanya
   elakkan launcher sendiri melembutkan lagi ikon itu.
+- Kunci sifir hanya menyekat pembukaan melalui launcher Unwind.
+  Recent apps, notifikasi, arahan suara, app lain yang membuka app
+  berkunci dan launcher lain tidak disekat sepenuhnya. Launcher juga
+  tidak boleh pause video app lain: masa interval tamat lapisan
+  sifir menutup skrin, tetapi video di belakang mungkin terus
+  bermain sampai lulus atau PIN parents dimasukkan. YouTube Kids
+  ialah profil dalam app YouTube yang sama, jadi ia tidak boleh
+  dikecualikan berasingan; parent code YouTube sendiri yang jaga
+  pertukaran profil.

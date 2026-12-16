@@ -164,7 +164,7 @@ fun FocusButton(
         Icon(
             icon,
             contentDescription = null,
-            tint = if (selected) ui.wp.dark else Color.White,
+            tint = if (selected) ui.wp.dark else inkFg(),
             modifier = Modifier.size(size * 0.46f),
         )
     }
@@ -268,7 +268,7 @@ fun Tile(
                         .dashedRing(shape, ui.wp.accent),
                 )
             }
-            Box(
+            GlassBox(
                 Modifier
                     .size(d)
                     .then(
@@ -280,8 +280,10 @@ fun Tile(
                         } else {
                             Modifier
                         },
-                    )
-                    .glass(shape, focused || moving),
+                    ),
+                shape = shape,
+                focused = focused || moving,
+                strict = false,
                 contentAlignment = Alignment.Center,
             ) { content(this, d, focused || moving) }
             // Small lock badge so parents can see which apps ask
@@ -381,7 +383,7 @@ fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false, fullBleedO
             Box(
                 Modifier.fillMaxSize().border(
                     if (focused) 2.5.dp else 1.dp,
-                    Color.White.copy(alpha = if (focused) 1f else 0.35f),
+                    inkFg().copy(alpha = if (focused) 1f else 0.35f),
                     shape,
                 ),
             )
@@ -403,11 +405,12 @@ fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false, fullBleedO
             contentDescription = null,
             modifier = Modifier.size(d * 0.58f),
             contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(ui.wp.accent),
+            colorFilter = ColorFilter.tint(inkAccent(ui.wp.accent)),
             filterQuality = FilterQuality.High,
         )
         else -> {
-            val filter = remember(ui.wp.accent, ui.wp.dark) { duotone(ui.wp.accent, ui.wp.dark) }
+            val glyphAccent = inkAccent(ui.wp.accent)
+            val filter = remember(glyphAccent, ui.wp.dark) { duotone(glyphAccent, ui.wp.dark) }
             Image(
                 app.icon,
                 contentDescription = null,
@@ -441,7 +444,7 @@ fun Rail(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 240f),
         label = "railSlide",
     )
-    Box(modifier.width(71.dp).glass(RoundedCornerShape(36.dp))) {
+    GlassBox(modifier.width(71.dp), shape = RoundedCornerShape(36.dp), strict = false) {
         Box(
             Modifier
                 .align(Alignment.TopCenter)
@@ -494,8 +497,10 @@ fun TopPill(
         }
     }
     val down = Modifier.dpad(down = nav.content)
-    Row(
-        modifier.height(46.dp).glass(RoundedCornerShape(23.dp)).padding(horizontal = 8.dp),
+    GlassRow(
+        modifier.height(46.dp),
+        shape = RoundedCornerShape(23.dp),
+        padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -503,7 +508,7 @@ fun TopPill(
         FocusButton(Icons.Rounded.Settings, 34.dp, CircleShape, modifier = down, onClick = onSystem)
         FocusButton(Icons.Rounded.Wifi, 34.dp, CircleShape, modifier = down, onClick = onWifi)
         FocusButton(Icons.Rounded.SettingsInputHdmi, 34.dp, CircleShape, modifier = down, onClick = onInputs)
-        Text(time, color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
+        Text(time, color = inkFg(), fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
     }
 }
 
@@ -511,8 +516,12 @@ fun TopPill(
 
 @Composable
 fun PopupPanel(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.width(320.dp).glass(RoundedCornerShape(24.dp)).padding(16.dp)) {
-        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+    GlassColumn(
+        Modifier.width(320.dp),
+        shape = RoundedCornerShape(24.dp),
+        padding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+    ) {
+        Text(title, color = inkFg(), fontSize = 17.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(10.dp))
         content()
     }
@@ -538,7 +547,7 @@ fun PopupRow(
                 if (highlighted) {
                     Modifier
                         .background(ui.wp.accent.copy(alpha = 0.22f), shape)
-                        .border(1.dp, ui.wp.accent.copy(alpha = 0.8f), shape)
+                        .border(1.dp, inkAccent(ui.wp.accent).copy(alpha = 0.8f), shape)
                 } else {
                     Modifier
                 },
@@ -557,19 +566,19 @@ fun PopupRow(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (highlighted) ui.wp.accent else Color.White,
+                tint = if (highlighted) inkAccent(ui.wp.accent) else inkFg(),
                 modifier = Modifier.size(22.dp),
             )
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = inkFg(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
-                Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = inkMuted(0.7f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (trailing != null) {
-            Icon(trailing, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(20.dp))
+            Icon(trailing, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -592,7 +601,7 @@ fun WifiPopup(state: WifiState?, locOk: Boolean, focus: FocusRequester, onGrant:
             state.ethernet -> "Connected through Ethernet"
             else -> "Not connected"
         }
-        Text(status, color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+        Text(status, color = inkMuted(0.75f), fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         if (!locOk) {
             PopupRow(
@@ -619,7 +628,7 @@ fun WifiPopup(state: WifiState?, locOk: Boolean, focus: FocusRequester, onGrant:
                 }
             }
         } else if (state != null) {
-            Text("No networks found. Make sure location is turned on.", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+            Text("No networks found. Make sure location is turned on.", color = inkMuted(0.7f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(6.dp))
         PopupRow(
@@ -646,7 +655,7 @@ fun InputsPopup(items: List<InputItem>, focus: FocusRequester, onPick: (InputIte
         if (items.isEmpty()) {
             Text(
                 "No inputs found. Use the INPUT or SOURCE button on your remote.",
-                color = Color.White.copy(alpha = 0.7f),
+                color = inkMuted(0.7f),
                 fontSize = 12.sp,
             )
             Spacer(Modifier.height(6.dp))

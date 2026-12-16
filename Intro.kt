@@ -131,9 +131,9 @@ private fun IndiaFlag() {
 @Composable
 private fun IntroBlock(label: String, body: String) {
     val ui = LocalUi.current
-    Text(label.uppercase(), color = ui.wp.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.4.sp)
+    Text(label.uppercase(), color = inkAccent(ui.wp.accent), fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.4.sp)
     Spacer(Modifier.height(4.dp))
-    Text(body, color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp, lineHeight = 19.sp)
+    Text(body, color = inkMuted(0.92f), fontSize = 13.sp, lineHeight = 19.sp)
 }
 
 /** The welcome screen shown the first time Unwind opens. OK on "Get started" (or Back) closes it. */
@@ -154,11 +154,11 @@ fun IntroScreen(onDone: () -> Unit) {
             .pointerInput(Unit) { detectTapGestures { } },
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier
-                .width(760.dp)
-                .glass(RoundedCornerShape(36.dp))
-                .padding(horizontal = 40.dp, vertical = 30.dp),
+        GlassColumn(
+            Modifier.width(760.dp),
+            shape = RoundedCornerShape(36.dp),
+            dim = 0.64f,
+            padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 40.dp, vertical = 30.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Left: the mark, the name and a one-line promise
@@ -168,7 +168,7 @@ fun IntroScreen(onDone: () -> Unit) {
                     Reveal(700) {
                         Text(
                             "unwind",
-                            color = Color(0xFFF7F5E8),
+                            color = inkFg(Color(0xFFF7F5E8)),
                             fontSize = 44.sp,
                             fontWeight = FontWeight.Medium,
                             fontFamily = FontFamily.SansSerif,
@@ -176,11 +176,11 @@ fun IntroScreen(onDone: () -> Unit) {
                         )
                     }
                     Reveal(1100) {
-                        Text("A calmer home screen for your TV", color = ui.wp.accent, fontSize = 13.sp, lineHeight = 18.sp)
+                        Text("A calmer home screen for your TV", color = inkAccent(ui.wp.accent), fontSize = 13.sp, lineHeight = 18.sp)
                     }
                 }
                 Spacer(Modifier.width(20.dp))
-                Box(Modifier.width(1.dp).height(150.dp).background(Color.White.copy(alpha = 0.22f)))
+                Box(Modifier.width(1.dp).height(150.dp).background(inkDivider(0.22f)))
                 Spacer(Modifier.width(24.dp))
                 // Right: what it is, who it's for
                 Column(Modifier.weight(1f)) {
@@ -204,7 +204,7 @@ fun IntroScreen(onDone: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(22.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.18f)))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(inkDivider(0.18f)))
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Reveal(2800, Modifier.weight(1f)) {
@@ -212,11 +212,11 @@ fun IntroScreen(onDone: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color(0xFFFF8A80), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Built with Love, and some coding here and there", color = Color.White, fontSize = 13.sp)
+                            Text("Built with Love, and some coding here and there", color = inkFg(), fontSize = 13.sp)
                         }
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("by Hazir from", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                            Text("by Hazir from", color = inkMuted(0.85f), fontSize = 13.sp)
                             Spacer(Modifier.width(8.dp))
                             IndiaFlag()
                         }

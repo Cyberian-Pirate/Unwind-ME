@@ -13,7 +13,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class GlassStyle(val label: String, val blurb: String) {
-    Liquid("Liquid Glass", "Refraction, fluid motion"),
+    Liquid("Liquid Glass", "Clear refraction, adaptive ink"),
     Normal("Normal", "Tinted, soft blur"),
     Frost("Frost Glass", "Heavy blur, milky"),
 }
@@ -152,6 +152,19 @@ data class LauncherSettings(
 private inline fun <reified T : Enum<T>> parseEnum(s: String?, def: T): T =
     enumValues<T>().firstOrNull { it.name == s } ?: def
 
+/**
+ * The Liquid slot kept its name when the engine was replaced, so a
+ * saved "Liquid" selection carries straight over. Upstream renamed
+ * the same three styles Clear/Tinted/Frosted; accept those names too
+ * so a backup carrying them still lands on the right style here.
+ */
+fun parseGlassStyle(s: String?, def: GlassStyle): GlassStyle = when (s) {
+    "Liquid", "Clear" -> GlassStyle.Liquid
+    "Normal", "Tinted" -> GlassStyle.Normal
+    "Frost", "Frosted" -> GlassStyle.Frost
+    else -> def
+}
+
 fun loadSettings(ctx: Context): LauncherSettings {
     val p = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
     val d = LauncherSettings()
@@ -161,7 +174,7 @@ fun loadSettings(ctx: Context): LauncherSettings {
         shape = parseEnum(p.getString("shape", null), d.shape),
         showNames = p.getBoolean("showNames", d.showNames),
         iconStyle = parseEnum(p.getString("iconStyle", null), d.iconStyle),
-        glass = parseEnum(p.getString("glass", null), d.glass),
+        glass = parseGlassStyle(p.getString("glass", null), d.glass),
         homeLayout = parseEnum(p.getString("homeLayout", null), d.homeLayout),
         dock = p.getBoolean("dock", d.dock),
         dockPos = parseEnum(p.getString("dockPos", null), d.dockPos),

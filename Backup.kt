@@ -219,7 +219,7 @@ private fun parseSettings(json: JSONObject): LauncherSettings {
         shape = backupEnum(json.optString("shape"), d.shape),
         showNames = json.optBoolean("showNames", d.showNames),
         iconStyle = backupEnum(json.optString("iconStyle"), d.iconStyle),
-        glass = backupEnum(json.optString("glass"), d.glass),
+        glass = parseGlassStyle(json.optString("glass"), d.glass),
         homeLayout = backupEnum(json.optString("homeLayout"), d.homeLayout),
         dock = json.optBoolean("dock", d.dock),
         dockPos = backupEnum(json.optString("dockPos"), d.dockPos),
@@ -329,23 +329,23 @@ fun RestoreWarningDialog(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier
-                .width(560.dp)
-                .glass(RoundedCornerShape(24.dp))
-                .padding(horizontal = 36.dp, vertical = 28.dp),
+        GlassColumn(
+            Modifier.width(560.dp),
+            shape = RoundedCornerShape(24.dp),
+            dim = 0.55f,
+            padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
                 Icons.Rounded.WarningAmber,
                 contentDescription = null,
-                tint = ui.wp.accent,
+                tint = inkAccent(ui.wp.accent),
                 modifier = Modifier.size(46.dp),
             )
             Spacer(Modifier.height(12.dp))
             Text(
                 "Restore this backup?",
-                color = Color.White,
+                color = inkFg(),
                 fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -353,7 +353,7 @@ fun RestoreWarningDialog(
             Spacer(Modifier.height(8.dp))
             Text(
                 backup.fileName,
-                color = Color.White.copy(alpha = 0.82f),
+                color = inkMuted(0.82f),
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -364,7 +364,7 @@ fun RestoreWarningDialog(
                 "This will replace your current favourites and order, wallpaper, glass, theme, " +
                     "icon style, prayer card, ticker and times-table lock settings. " +
                     "The parent PIN is not in the backup and is not changed.",
-                color = Color.White.copy(alpha = 0.9f),
+                color = inkMuted(0.9f),
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
                 textAlign = TextAlign.Center,
@@ -372,7 +372,7 @@ fun RestoreWarningDialog(
             Spacer(Modifier.height(6.dp))
             Text(
                 "Nothing changes until you choose Restore.",
-                color = ui.wp.accent,
+                color = inkAccent(ui.wp.accent),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
@@ -384,6 +384,7 @@ fun RestoreWarningDialog(
                     w = 220.dp,
                     h = 56.dp,
                     modifier = Modifier.focusRequester(cancelFocus).dpad(right = restoreFocus),
+                    glassBackground = false,
                     onClick = onCancel,
                 ) {
                     Box(
@@ -403,15 +404,18 @@ fun RestoreWarningDialog(
                     w = 220.dp,
                     h = 56.dp,
                     modifier = Modifier.focusRequester(restoreFocus).dpad(left = cancelFocus),
+                    glassBackground = false,
                     onClick = onRestore,
                 ) {
-                    Box(
-                        Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)),
+                    GlassBox(
+                        Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(16.dp),
+                        dim = 0.55f,
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             "Restore",
-                            color = Color.White,
+                            color = inkFg(),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

@@ -86,8 +86,11 @@ private fun FolderCard(name: String, apps: List<AppEntry>, modifier: Modifier, o
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(box).glass(RoundedCornerShape(30.dp), focused),
+        GlassBox(
+            Modifier.size(box),
+            shape = RoundedCornerShape(30.dp),
+            focused = focused,
+            strict = false,
             contentAlignment = Alignment.Center,
         ) {
             val shown = apps.take(4)

@@ -408,14 +408,26 @@ private fun LockPanel(
     width: androidx.compose.ui.unit.Dp,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
+    val ui = LocalUi.current
     val shape = RoundedCornerShape(28.dp)
-    Column(
-        Modifier
-            .width(width)
-            .glass(shape)
-            .background(Color(0xFF0B120D).copy(alpha = 0.72f), shape)
-            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
-            .padding(horizontal = 34.dp, vertical = 28.dp),
+    val liquid = ui.settings.glass == GlassStyle.Liquid
+    GlassColumn(
+        Modifier.width(width),
+        shape = shape,
+        dim = 0.78f,
+        afterGlass = Modifier
+            .background(
+                Color(0xFF0B120D).copy(alpha = if (liquid) 0.34f else 0.72f),
+                shape,
+            )
+            .then(
+                if (liquid) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+                },
+            ),
+        padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 34.dp, vertical = 28.dp),
         content = content,
     )
 }
@@ -433,8 +445,8 @@ private fun PadButton(
         modifier
             .size(64.dp, 52.dp)
             .clip(shape)
-            .background(if (focused) ui.wp.accent else Color.White.copy(alpha = 0.09f), shape)
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0.9f else 0.14f), shape)
+            .background(if (focused) ui.wp.accent else inkFg().copy(alpha = 0.09f), shape)
+            .border(1.dp, inkFg().copy(alpha = if (focused) 0.9f else 0.14f), shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -445,7 +457,7 @@ private fun PadButton(
     ) {
         Text(
             label,
-            color = if (focused) ui.wp.dark else Color.White,
+            color = if (focused) ui.wp.dark else inkFg(),
             fontSize = 19.sp,
             fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
         )
@@ -507,7 +519,7 @@ private fun PinDots(filled: Int, error: Boolean) {
                     .background(
                         when {
                             error -> Color(0xFFFF8F7D)
-                            isFilled -> Color.White
+                            isFilled -> inkFg()
                             else -> Color.Transparent
                         },
                     )
@@ -515,8 +527,8 @@ private fun PinDots(filled: Int, error: Boolean) {
                         1.5.dp,
                         when {
                             error -> Color(0xFFFF8F7D)
-                            isFilled -> Color.White
-                            else -> Color.White.copy(alpha = 0.75f)
+                            isFilled -> inkFg()
+                            else -> inkFg().copy(alpha = 0.75f)
                         },
                         CircleShape,
                     ),
@@ -668,17 +680,17 @@ fun TimesTableLockDialog(
                 ) {
                     Box(
                         Modifier.size(54.dp).clip(CircleShape)
-                            .background(ui.wp.accent.copy(alpha = 0.18f)),
+                            .background(inkAccent(ui.wp.accent).copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(28.dp))
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(28.dp))
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("Parent PIN", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Parent PIN", color = inkFg(), fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Enter the 4-digit PIN to open $appLabel",
-                        color = Color.White.copy(alpha = 0.82f),
+                        color = inkMuted(0.82f),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
                     )
@@ -687,7 +699,7 @@ fun TimesTableLockDialog(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         if (pinError) "That PIN didn't match. Try again." else "Digits stay hidden as you type",
-                        color = if (pinError) Color(0xFFFF8F7D) else Color.White.copy(alpha = 0.72f),
+                        color = if (pinError) Color(0xFFFF8F7D) else inkMuted(0.72f),
                         fontSize = 13.sp,
                     )
                     Spacer(Modifier.height(20.dp))
@@ -699,7 +711,7 @@ fun TimesTableLockDialog(
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "Back · Return to questions",
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = inkMuted(0.72f),
                         fontSize = 13.sp,
                     )
                 }
@@ -709,7 +721,7 @@ fun TimesTableLockDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.10f)),
+                            .background(inkFg().copy(alpha = 0.10f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (appIcon != null) {
@@ -720,7 +732,7 @@ fun TimesTableLockDialog(
                                 contentScale = ContentScale.Crop,
                             )
                         } else {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(24.dp))
                         }
                     }
                     Spacer(Modifier.width(16.dp))
@@ -732,7 +744,7 @@ fun TimesTableLockDialog(
                                 relock -> "Time for more times tables"
                                 else -> "$appLabel is locked"
                             },
-                            color = Color.White,
+                            color = inkFg(),
                             fontSize = 27.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -749,7 +761,7 @@ fun TimesTableLockDialog(
                                 relock -> "Answer 10 new questions to keep watching."
                                 else -> "Answer the times tables to open it"
                             },
-                            color = Color.White.copy(alpha = 0.82f),
+                            color = inkMuted(0.82f),
                             fontSize = 14.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -757,7 +769,7 @@ fun TimesTableLockDialog(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.14f)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(inkDivider(0.14f)))
                 Spacer(Modifier.height(20.dp))
                 if (mode == LockMode.Passed || mode == LockMode.Failed) {
                     Column(
@@ -769,7 +781,7 @@ fun TimesTableLockDialog(
                                 Icon(
                                     if (i < correct) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                                     contentDescription = null,
-                                    tint = if (i < correct) Color(0xFFF2C14E) else Color.White.copy(alpha = 0.45f),
+                                    tint = if (i < correct) Color(0xFFF2C14E) else inkFg().copy(alpha = 0.45f),
                                     modifier = Modifier.size(30.dp),
                                 )
                             }
@@ -793,7 +805,7 @@ fun TimesTableLockDialog(
                         Column(Modifier.weight(1f).padding(end = 28.dp)) {
                             Text(
                                 "Question ${index + 1} of 10",
-                                color = ui.wp.accent,
+                                color = inkAccent(ui.wp.accent),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium,
                             )
@@ -803,7 +815,7 @@ fun TimesTableLockDialog(
                                     Icon(
                                         if (i < correct) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                                         contentDescription = null,
-                                        tint = if (i < correct) Color(0xFFF2C14E) else Color.White.copy(alpha = 0.45f),
+                                        tint = if (i < correct) Color(0xFFF2C14E) else inkFg().copy(alpha = 0.45f),
                                         modifier = Modifier.size(22.dp),
                                     )
                                 }
@@ -812,7 +824,7 @@ fun TimesTableLockDialog(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     "${question.a} × ${question.b} =",
-                                    color = Color.White,
+                                    color = inkFg(),
                                     fontSize = 58.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -821,13 +833,13 @@ fun TimesTableLockDialog(
                                 Box(
                                     Modifier.size(104.dp, 72.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color.White.copy(alpha = 0.09f))
+                                        .background(inkFg().copy(alpha = 0.09f))
                                         .border(
                                             1.dp,
                                             when (feedback) {
-                                                true -> ui.wp.accent
+                                                true -> inkAccent(ui.wp.accent)
                                                 false -> Color(0xFFFF8F7D)
-                                                null -> Color.White.copy(alpha = 0.18f)
+                                                null -> inkFg().copy(alpha = 0.18f)
                                             },
                                             RoundedCornerShape(16.dp),
                                         ),
@@ -835,7 +847,7 @@ fun TimesTableLockDialog(
                                 ) {
                                     Text(
                                         answer.ifEmpty { "_" },
-                                        color = Color.White,
+                                        color = inkFg(),
                                         fontSize = 38.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -849,9 +861,9 @@ fun TimesTableLockDialog(
                                     null -> "Take your time. You can do it."
                                 },
                                 color = when (feedback) {
-                                    true -> ui.wp.accent
+                                    true -> inkAccent(ui.wp.accent)
                                     false -> Color(0xFFFF8F7D)
-                                    null -> Color.White
+                                    null -> inkFg()
                                 },
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Medium,
@@ -863,7 +875,7 @@ fun TimesTableLockDialog(
                                 } else {
                                     "Get 8 out of 10 to open $appLabel."
                                 },
-                                color = Color.White.copy(alpha = 0.75f),
+                                color = inkMuted(0.75f),
                                 fontSize = 13.sp,
                                 lineHeight = 17.sp,
                             )
@@ -875,9 +887,9 @@ fun TimesTableLockDialog(
                                         .focusRequester(parentFocus)
                                         .clip(RoundedCornerShape(22.dp))
                                         .background(
-                                            if (parentFocused) ui.wp.accent else Color.White.copy(alpha = 0.09f),
+                                            if (parentFocused) ui.wp.accent else inkFg().copy(alpha = 0.09f),
                                         )
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                                        .border(1.dp, inkDivider(0.16f), RoundedCornerShape(22.dp))
                                         .onFocusChanged { parentFocused = it.isFocused }
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -889,13 +901,13 @@ fun TimesTableLockDialog(
                                     Icon(
                                         Icons.Rounded.Lock,
                                         contentDescription = null,
-                                        tint = if (parentFocused) ui.wp.dark else Color.White.copy(alpha = 0.85f),
+                                        tint = if (parentFocused) ui.wp.dark else inkFg().copy(alpha = 0.85f),
                                         modifier = Modifier.size(17.dp),
                                     )
                                     Spacer(Modifier.width(9.dp))
                                     Text(
                                         "Parent PIN",
-                                        color = if (parentFocused) ui.wp.dark else Color.White,
+                                        color = if (parentFocused) ui.wp.dark else inkFg(),
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                     )
@@ -903,7 +915,7 @@ fun TimesTableLockDialog(
                             } else {
                                 Text(
                                     "Parent PIN is not set. Parents can set it in Preferences.",
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = inkMuted(0.72f),
                                     fontSize = 13.sp,
                                 )
                             }
@@ -918,7 +930,7 @@ fun TimesTableLockDialog(
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 "Remote number keys or D-pad + OK",
-                                color = Color.White.copy(alpha = 0.68f),
+                                color = inkMuted(0.68f),
                                 fontSize = 12.sp,
                             )
                         }
@@ -1078,17 +1090,17 @@ fun ParentPinFlowDialog(
             ) {
                 Box(
                     Modifier.size(54.dp).clip(CircleShape)
-                        .background(ui.wp.accent.copy(alpha = 0.18f)),
+                        .background(inkAccent(ui.wp.accent).copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.height(14.dp))
-                Text(heading, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
+                Text(heading, color = inkFg(), fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     sub,
-                    color = Color.White.copy(alpha = 0.82f),
+                    color = inkMuted(0.82f),
                     fontSize = 14.sp,
                     lineHeight = 18.sp,
                     textAlign = TextAlign.Center,
@@ -1098,7 +1110,7 @@ fun ParentPinFlowDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     error ?: "Digits stay hidden as you type",
-                    color = if (error != null) Color(0xFFFF8F7D) else Color.White.copy(alpha = 0.72f),
+                    color = if (error != null) Color(0xFFFF8F7D) else inkMuted(0.72f),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
                 )
@@ -1111,7 +1123,7 @@ fun ParentPinFlowDialog(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Back · Cancel",
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = inkMuted(0.72f),
                     fontSize = 13.sp,
                 )
             }
@@ -1139,12 +1151,12 @@ fun LockedAppsPickerDialog(
         contentAlignment = Alignment.Center,
     ) {
         LockPanel(640.dp) {
-            Text("Locked apps", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            Text("Locked apps", color = inkFg(), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
                 "Locked apps ask times-table questions before they open. " +
                     "YouTube Kids is a profile inside the YouTube app, so use YouTube's own parent code to guard profile switching.",
-                color = Color.White.copy(alpha = 0.82f),
+                color = inkMuted(0.82f),
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
             )
@@ -1164,11 +1176,11 @@ fun LockedAppsPickerDialog(
                             .background(
                                 when {
                                     focused -> ui.wp.accent
-                                    locked -> Color.White.copy(alpha = 0.12f)
-                                    else -> Color.White.copy(alpha = 0.06f)
+                                    locked -> inkFg().copy(alpha = 0.12f)
+                                    else -> inkFg().copy(alpha = 0.06f)
                                 },
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                            .border(1.dp, inkDivider(0.12f), RoundedCornerShape(14.dp))
                             .onFocusChanged { focused = it.isFocused }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1179,7 +1191,7 @@ fun LockedAppsPickerDialog(
                     ) {
                         Box(
                             Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.10f)),
+                                .background(inkFg().copy(alpha = 0.10f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
@@ -1192,7 +1204,7 @@ fun LockedAppsPickerDialog(
                         Spacer(Modifier.width(14.dp))
                         Text(
                             app.label,
-                            color = if (focused) ui.wp.dark else Color.White,
+                            color = if (focused) ui.wp.dark else inkFg(),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -1203,20 +1215,20 @@ fun LockedAppsPickerDialog(
                             Icon(
                                 Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = if (focused) ui.wp.dark else ui.wp.accent,
+                                tint = if (focused) ui.wp.dark else inkAccent(ui.wp.accent),
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 "Locked",
-                                color = if (focused) ui.wp.dark else ui.wp.accent,
+                                color = if (focused) ui.wp.dark else inkAccent(ui.wp.accent),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         } else {
                             Text(
                                 "Not locked",
-                                color = if (focused) ui.wp.dark else Color.White.copy(alpha = 0.62f),
+                                color = if (focused) ui.wp.dark else inkMuted(0.62f),
                                 fontSize = 13.sp,
                             )
                         }
@@ -1244,12 +1256,12 @@ fun ForgotPinDialog(onDone: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         LockPanel(560.dp) {
-            Text("Forgot the parent PIN?", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+            Text("Forgot the parent PIN?", color = inkFg(), fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
             Text(
                 "The PIN is stored only as a salted hash and is never included in a backup, " +
                     "so there is no code that can reveal or bypass it.",
-                color = Color.White.copy(alpha = 0.88f),
+                color = inkMuted(0.88f),
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
             )
@@ -1259,7 +1271,7 @@ fun ForgotPinDialog(onDone: () -> Unit) {
                     "(Apps, then Unwind, then Storage, then Clear data). That resets launcher " +
                     "settings and favourites, and removes the PIN so a new one can be set. " +
                     "Export a backup first if you can; the backup keeps favourites and settings, but not the PIN.",
-                color = Color.White.copy(alpha = 0.82f),
+                color = inkMuted(0.82f),
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
             )

@@ -57,13 +57,13 @@ fun GreetingText(g: Greeting, scale: Float = 1f, dateLine: String = "") {
             else -> dateLine
         }
         if (topLine.isNotBlank()) {
-            Text(topLine, color = Color.White.copy(alpha = 0.92f * ui.nightText), fontSize = (15f * scale).sp, style = shadow)
+            Text(topLine, color = inkFg(Color.White.copy(alpha = 0.92f * ui.nightText)), fontSize = (15f * scale).sp, style = shadow)
             Spacer(Modifier.height((6f * scale).dp))
         }
         if (g.line1.isNotBlank()) {
             Text(
                 g.line1,
-                color = Color.White.copy(alpha = ui.nightText),
+                color = inkFg(Color.White.copy(alpha = ui.nightText)),
                 fontSize = (54f * scale).sp,
                 lineHeight = (56f * scale).sp,
                 fontWeight = FontWeight.Medium,
@@ -75,7 +75,7 @@ fun GreetingText(g: Greeting, scale: Float = 1f, dateLine: String = "") {
         if (g.line2.isNotBlank()) {
             Text(
                 g.line2,
-                color = ui.wp.accent,
+                color = inkAccent(ui.wp.accent),
                 fontSize = (54f * scale).sp,
                 lineHeight = (56f * scale).sp,
                 fontWeight = FontWeight.Medium,
@@ -97,21 +97,29 @@ private fun FieldCard(
     onClick: () -> Unit,
 ) {
     val ui = LocalUi.current
-    OptionCard(selected = selected, w = 300.dp, h = 56.dp, modifier = modifier, onClick = onClick) {
-        Box(
-            Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)),
+    OptionCard(
+        selected = selected,
+        w = 300.dp,
+        h = 56.dp,
+        modifier = modifier,
+        glassBackground = false,
+        onClick = onClick,
+    ) {
+        GlassBox(
+            Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(16.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Column(Modifier.padding(horizontal = 14.dp)) {
                 Text(
                     label,
-                    color = if (selected) ui.wp.accent else Color.White.copy(alpha = 0.7f),
+                    color = if (selected) inkAccent(ui.wp.accent) else inkMuted(0.7f),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
                     if (value.isEmpty()) hint else if (selected) "$value|" else value,
-                    color = Color.White.copy(alpha = if (value.isEmpty()) 0.5f else 1f),
+                    color = inkFg(Color.White.copy(alpha = if (value.isEmpty()) 0.5f else 1f)),
                     fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -211,8 +219,10 @@ fun GreetingEditor(
             }
             // Right: live preview and keyboard
             Column {
-                Box(
-                    Modifier.width(446.dp).height(104.dp).glass(RoundedCornerShape(22.dp)).padding(horizontal = 18.dp, vertical = 12.dp),
+                GlassBox(
+                    Modifier.width(446.dp).height(104.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) { GreetingText(Greeting(small, big1, big2), 0.45f, dateLine) }
                 Spacer(Modifier.height(12.dp))

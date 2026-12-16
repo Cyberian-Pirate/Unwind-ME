@@ -189,8 +189,11 @@ class PrayerBannerService : Service() {
     // current wallpaper's tint, the current glass style). Normal: tint
     // gradient 0.34 -> 0.55 with a white top sheen and a thin rim.
     // Frost: milky white 0.22 over tint 0.22, stronger rim. Liquid:
-    // faint tint 0.12 with a specular top sheen and no outline, like
-    // the lens bars on Home. The old hardcoded dark bar (#80000000) is
+    // clear tint gradient with a specular top sheen and no outline,
+    // like the new Liquid panels on Home, but a touch deeper because
+    // the banner floats over other apps and cannot sample what is
+    // behind it, so its white text needs the extra contrast. The old
+    // hardcoded dark bar (#80000000) is
     // gone; the banner now changes color with the wallpaper, like every
     // other Unwind bar.
     private fun bannerBackground(
@@ -220,8 +223,8 @@ class PrayerBannerService : Service() {
                 grad(white(0.16f), android.graphics.Color.TRANSPARENT),
             )
             GlassStyle.Liquid -> arrayOf(
-                solid(tint.copy(alpha = 0.12f).toArgb()),
-                grad(white(0.25f), android.graphics.Color.TRANSPARENT),
+                grad(tint.copy(alpha = 0.34f).toArgb(), tint.copy(alpha = 0.20f).toArgb()),
+                grad(white(0.20f), android.graphics.Color.TRANSPARENT),
             )
         }
         val strokeA = when (style) {

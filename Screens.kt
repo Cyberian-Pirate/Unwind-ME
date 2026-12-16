@@ -124,7 +124,7 @@ private fun HomeTile(
         ) { d, focused -> AppGlyph(app, d, focused) }
     } else {
         Tile("Add apps", modifier, onClick = onAdd) { _, _ ->
-            Icon(Icons.Rounded.Add, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(34.dp))
+            Icon(Icons.Rounded.Add, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(34.dp))
         }
     }
 }
@@ -198,8 +198,11 @@ fun HomeContent(
                         runCatching { rowState.animateScrollToItem(movingIndex) }
                     }
                 }
-                Box(
-                    if (dock) Modifier.padding(end = 24.dp).offset(x = -dockPad).glass(dockShape) else Modifier,
+                GlassBox(
+                    if (dock) Modifier.padding(end = 24.dp).offset(x = -dockPad) else Modifier,
+                    shape = dockShape,
+                    strict = false,
+                    enabled = dock,
                 ) {
                     LazyRow(
                         state = rowState,
@@ -237,11 +240,15 @@ fun HomeContent(
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
                         rows.forEachIndexed { ri, row ->
                             if (ri > 0) Spacer(Modifier.height(14.dp))
-                            Row(
-                                if (ri == 0 && dock) {
-                                    Modifier.glass(dockShape).padding(horizontal = dockPad, vertical = 14.dp)
+                            GlassRow(
+                                if (ri == 0 && dock) Modifier else Modifier.padding(start = side),
+                                shape = dockShape,
+                                strict = false,
+                                enabled = ri == 0 && dock,
+                                padding = if (ri == 0 && dock) {
+                                    PaddingValues(horizontal = dockPad, vertical = 14.dp)
                                 } else {
-                                    Modifier.padding(start = side)
+                                    PaddingValues(0.dp)
                                 },
                                 horizontalArrangement = Arrangement.spacedBy(gap),
                             ) {
@@ -294,12 +301,14 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
     val ui = LocalUi.current
     val times = prayer?.display ?: List(5) { "--:--" }
     val next = prayer?.nextIndex ?: -1
-    Column(
-        modifier.width(262.dp).glass(RoundedCornerShape(20.dp)).padding(vertical = 12.dp),
+    GlassColumn(
+        modifier.width(262.dp),
+        shape = RoundedCornerShape(20.dp),
+        padding = PaddingValues(vertical = 12.dp),
     ) {
         Text(
             "WAKTU SOLAT",
-            color = Color.White.copy(alpha = ui.nightText),
+            color = inkFg(Color.White.copy(alpha = ui.nightText)),
             fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 15.dp),
@@ -314,11 +323,11 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
                 Icon(
                     Icons.Rounded.Place,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
+                    tint = inkMuted(0.8f),
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("PUTRAJAYA", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
+                Text("PUTRAJAYA", color = inkMuted(0.8f), fontSize = 11.sp)
             }
             // Hijri date from JAKIM's own API, same style as the location
             // text (11sp, white 0.8), bold, pushed to the right edge.
@@ -327,7 +336,7 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
             prayer?.hijri?.let { hijri ->
                 Text(
                     hijri,
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = inkMuted(0.8f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.End,
@@ -339,7 +348,7 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
         Spacer(Modifier.height(8.dp))
         Box(
             Modifier.fillMaxWidth().padding(horizontal = 15.dp).height(1.dp)
-                .background(Color.White.copy(alpha = 0.2f)),
+                .background(inkDivider(0.2f)),
         )
         Spacer(Modifier.height(8.dp))
         PRAYER_NAMES.forEachIndexed { i, name ->
@@ -353,12 +362,12 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
                 ) {
                     Text(
                         name,
-                        color = if (isNext) ui.wp.dark else Color.White.copy(alpha = ui.nightText),
+                        color = if (isNext) ui.wp.dark else inkFg(Color.White.copy(alpha = ui.nightText)),
                         fontSize = 14.sp,
                     )
                     Text(
                         times[i],
-                        color = if (isNext) ui.wp.dark else Color.White.copy(alpha = ui.nightText),
+                        color = if (isNext) ui.wp.dark else inkFg(Color.White.copy(alpha = ui.nightText)),
                         fontSize = 14.sp,
                     )
                 }
@@ -370,9 +379,16 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
 @Composable
 fun NewsTicker(headlines: List<String>, modifier: Modifier) {
     val ui = LocalUi.current
+    val panelNode = remember { LiquidNode() }
+    val tickerInk = if (ui.settings.glass == GlassStyle.Liquid) {
+        (panelNode.choice ?: initialLiquidChoice(ui, 0f)).fg
+            .copy(alpha = maxOf(ui.nightText, 0.88f))
+    } else {
+        Color.White.copy(alpha = ui.nightText)
+    }
     val single = remember(headlines) { headlines.joinToString("  \u2022  ") }
     val doubled = remember(single) { "$single  \u2022  $single" }
-    val textStyle = TextStyle(fontSize = 11.sp, color = Color.White.copy(alpha = ui.nightText))
+    val textStyle = TextStyle(fontSize = 11.sp, color = tickerInk)
     val measurer = rememberTextMeasurer()
     val singleW = remember(single) {
         if (single.isBlank()) 0f else measurer.measure(single, textStyle).size.width.toFloat()
@@ -421,13 +437,16 @@ fun NewsTicker(headlines: List<String>, modifier: Modifier) {
     // Nothing to show until the first fetch lands. The return sits after
     // every remember call above, so the hook order never changes.
     if (single.isBlank()) return
-    Row(
-        modifier.glass(RoundedCornerShape(10.dp)).padding(start = 16.dp),
+    GlassRow(
+        modifier,
+        shape = RoundedCornerShape(10.dp),
+        node = panelNode,
+        padding = PaddingValues(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "BREAKING NEWS  |  ",
-            color = Color.White.copy(alpha = ui.nightText),
+            color = tickerInk,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -519,11 +538,15 @@ fun KeyCap(label: String, w: Dp, modifier: Modifier, active: Boolean = false, on
     val ui = LocalUi.current
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.08f else 1f, animationSpec = LiquidSpring, label = "key")
-    Box(
+    GlassBox(
         modifier
             .size(w, 38.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .glass(RoundedCornerShape(10.dp), focused, blur = false)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+        shape = RoundedCornerShape(10.dp),
+        focused = focused,
+        blur = false,
+        strict = false,
+        afterGlass = Modifier
             .onFocusChanged { focused = it.isFocused }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -532,7 +555,12 @@ fun KeyCap(label: String, w: Dp, modifier: Modifier, active: Boolean = false, on
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (focused || active) ui.wp.accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            label,
+            color = if (focused || active) inkAccent(ui.wp.accent) else inkFg(),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
@@ -559,15 +587,17 @@ fun SearchScreen(
     }
     Row(Modifier.fillMaxSize().padding(start = 150.dp, top = 84.dp, end = 24.dp, bottom = 24.dp)) {
         Column(Modifier.width(392.dp)) {
-            Row(
-                Modifier.fillMaxWidth().height(44.dp).glass(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp),
+            GlassRow(
+                Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(22.dp),
+                padding = PaddingValues(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     if (query.isEmpty()) "Search your apps" else query,
-                    color = Color.White.copy(alpha = if (query.isEmpty()) 0.65f else 1f),
+                    color = inkFg(Color.White.copy(alpha = if (query.isEmpty()) 0.65f else 1f)),
                     fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -628,6 +658,7 @@ fun OptionCard(
     w: Dp,
     h: Dp,
     modifier: Modifier = Modifier,
+    glassBackground: Boolean = true,
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -637,15 +668,29 @@ fun OptionCard(
     val shape = RoundedCornerShape(16.dp)
     val bringIntoView = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    Box(
+    val liquid = ui.settings.glass == GlassStyle.Liquid && glassBackground
+    GlassBox(
         modifier
             .bringIntoViewRequester(bringIntoView)
             .size(w, h)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape)
+            .clip(shape),
+        shape = shape,
+        focused = focused && liquid,
+        enabled = liquid,
+        afterGlass = Modifier
             .border(
-                if (focused) 3.dp else if (selected) 2.dp else 1.dp,
-                if (focused) Color.White else if (selected) ui.wp.accent else Color.White.copy(alpha = 0.25f),
+                when {
+                    focused && !liquid -> 3.dp
+                    selected -> 2.dp
+                    liquid -> 0.dp
+                    else -> 1.dp
+                },
+                when {
+                    focused && !liquid -> Color.White
+                    selected -> ui.wp.accent
+                    else -> Color.White.copy(alpha = 0.25f)
+                },
                 shape,
             )
             .onFocusChanged {
@@ -674,9 +719,20 @@ fun SectionTitle(title: String, sub: String) {
 
 @Composable
 fun ActionCard(label: String, modifier: Modifier = Modifier, w: Dp = 240.dp, onClick: () -> Unit) {
-    OptionCard(selected = false, w = w, h = 52.dp, modifier = modifier, onClick = onClick) {
-        Box(Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-            Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    OptionCard(
+        selected = false,
+        w = w,
+        h = 52.dp,
+        modifier = modifier,
+        glassBackground = false,
+        onClick = onClick,
+    ) {
+        GlassBox(
+            Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = inkFg(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -692,7 +748,7 @@ private fun WallCard(
 ) {
     val ui = LocalUi.current
     Column {
-        OptionCard(selected = selected, w = 150.dp, h = 84.dp, modifier = modifier, onClick = onClick) {
+        OptionCard(selected = selected, w = 150.dp, h = 84.dp, modifier = modifier, glassBackground = false, onClick = onClick) {
             if (thumb != null) {
                 Image(thumb, contentDescription = label, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
@@ -722,7 +778,7 @@ private fun GuideStep(n: Int, text: String) {
             contentAlignment = Alignment.Center,
         ) { Text("$n", color = ui.wp.dark, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
         Spacer(Modifier.width(12.dp))
-        Text(text, color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+        Text(text, color = inkFg(), fontSize = 14.sp, lineHeight = 19.sp)
     }
 }
 
@@ -735,12 +791,12 @@ private fun ToggleCard(label: String, on: Boolean, modifier: Modifier, onClick: 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = inkFg(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Box(
                 Modifier
                     .size(48.dp, 26.dp)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(if (on) ui.wp.accent else Color.White.copy(alpha = 0.28f)),
+                    .background(if (on) ui.wp.accent else inkFg().copy(alpha = 0.28f)),
             ) {
                 Box(
                     Modifier
@@ -748,7 +804,7 @@ private fun ToggleCard(label: String, on: Boolean, modifier: Modifier, onClick: 
                         .padding(3.dp)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(if (on) ui.wp.dark else Color.White),
+                        .background(if (on) ui.wp.dark else inkFg()),
                 )
             }
         }
@@ -759,7 +815,7 @@ private fun ToggleCard(label: String, on: Boolean, modifier: Modifier, onClick: 
 @Composable
 private fun LayoutGlyph(stacked: Boolean) {
     val ui = LocalUi.current
-    val c = ui.wp.accent
+    val c = inkAccent(ui.wp.accent)
     Canvas(Modifier.size(52.dp, 28.dp)) {
         val r = 5.dp.toPx()
         val g = 4.dp.toPx()
@@ -902,12 +958,18 @@ fun SettingsScreen(
                     w = 160.dp,
                     h = 72.dp,
                     modifier = if (gi == 0) toRail else Modifier,
+                    glassBackground = false,
                     onClick = { onChange(settings.copy(glass = g)) },
                 ) {
-                    Box(Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp), style = g), contentAlignment = Alignment.Center) {
+                    GlassBox(
+                        Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(16.dp),
+                        style = g,
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(g.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(g.blurb, color = Color.White.copy(alpha = 0.8f), fontSize = 10.sp)
+                            Text(g.label, color = inkFg(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(g.blurb, color = inkMuted(0.8f), fontSize = 10.sp)
                         }
                     }
                 }
@@ -927,12 +989,17 @@ fun SettingsScreen(
                         modifier = if (si == 0) toRail else Modifier,
                         onClick = { onChange(settings.copy(shape = s)) },
                     ) {
-                        Box(Modifier.align(Alignment.Center).size(46.dp).glass(s.toShape()), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(24.dp))
+                        GlassBox(
+                            Modifier.align(Alignment.Center).size(46.dp),
+                            shape = s.toShape(),
+                            strict = false,
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(24.dp))
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(s.label, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                    Text(s.label, color = inkMuted(0.9f), fontSize = 12.sp)
                 }
             }
         }
@@ -950,8 +1017,8 @@ fun SettingsScreen(
                     onClick = { onChange(settings.copy(iconStyle = st)) },
                 ) {
                     Column(Modifier.align(Alignment.CenterStart).padding(start = 16.dp)) {
-                        Text(st.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(st.blurb, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                        Text(st.label, color = inkFg(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(st.blurb, color = inkMuted(0.75f), fontSize = 11.sp)
                     }
                 }
             }
@@ -973,8 +1040,8 @@ fun SettingsScreen(
                         LayoutGlyph(l == HomeLayout.Stacked)
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text(l.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(l.blurb, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(l.label, color = inkFg(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(l.blurb, color = inkMuted(0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1002,7 +1069,7 @@ fun SettingsScreen(
                 ) {
                     Text(
                         d.label,
-                        color = Color.White,
+                        color = inkFg(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.align(Alignment.Center),
@@ -1024,8 +1091,8 @@ fun SettingsScreen(
                     onClick = { onChange(settings.copy(appsView = v)) },
                 ) {
                     Column(Modifier.align(Alignment.CenterStart).padding(start = 16.dp, end = 10.dp)) {
-                        Text(v.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(v.blurb, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(v.label, color = inkFg(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(v.blurb, color = inkMuted(0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1076,12 +1143,12 @@ fun SettingsScreen(
                 } else {
                     "Waiting for prayer times"
                 },
-                color = Color.White.copy(alpha = 0.8f),
+                color = inkMuted(0.8f),
                 fontSize = 12.sp,
             )
         }
         Spacer(Modifier.height(14.dp))
-        Text("Dim level", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text("Dim level", color = inkMuted(0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             NightLevel.values().forEachIndexed { ni, level ->
@@ -1094,7 +1161,7 @@ fun SettingsScreen(
                 ) {
                     Text(
                         level.label,
-                        color = Color.White,
+                        color = inkFg(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.align(Alignment.Center),
@@ -1103,7 +1170,7 @@ fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Tonight only", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text("Tonight only", color = inkMuted(0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(8.dp))
         val keepBright = settings.nightBrightKey == nightKey
         ToggleCard("Keep bright tonight", keepBright, toRail) {
@@ -1116,7 +1183,7 @@ fun SettingsScreen(
             } else {
                 "Keep Home bright for tonight only; night mode resumes tomorrow."
             },
-            color = Color.White.copy(alpha = 0.8f),
+            color = inkMuted(0.8f),
             fontSize = 12.sp,
         )
         Spacer(Modifier.height(24.dp))
@@ -1138,7 +1205,7 @@ fun SettingsScreen(
                 settings.lockedApps.isEmpty() -> "No apps are locked yet."
                 else -> "Locked apps ask questions first. A small lock marks them on Home."
             },
-            color = Color.White.copy(alpha = 0.8f),
+            color = inkMuted(0.8f),
             fontSize = 12.sp,
         )
         Spacer(Modifier.height(14.dp))
@@ -1151,10 +1218,10 @@ fun SettingsScreen(
             onClick = onPickLockedApps,
         ) {
             Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
-                Text("Locked apps", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Locked apps", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(
                     if (lockedNames.isEmpty()) "None chosen" else lockedNames.joinToString(" · "),
-                    color = Color.White.copy(alpha = 0.75f),
+                    color = inkMuted(0.75f),
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1162,7 +1229,7 @@ fun SettingsScreen(
             }
             Text(
                 "›",
-                color = Color.White.copy(alpha = 0.75f),
+                color = inkMuted(0.75f),
                 fontSize = 22.sp,
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
             )
@@ -1176,16 +1243,16 @@ fun SettingsScreen(
             onClick = onParentPin,
         ) {
             Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
-                Text("Parent PIN", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Parent PIN", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(
                     if (pinSet) "Set · digits stay hidden as you type" else "Not set · digits stay hidden as you type",
-                    color = Color.White.copy(alpha = 0.75f),
+                    color = inkMuted(0.75f),
                     fontSize = 12.sp,
                 )
             }
             Text(
                 "›",
-                color = Color.White.copy(alpha = 0.75f),
+                color = inkMuted(0.75f),
                 fontSize = 22.sp,
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
             )
@@ -1194,31 +1261,31 @@ fun SettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             OptionCard(selected = false, w = 273.dp, h = 64.dp, modifier = toRail, onClick = {}) {
                 Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
-                    Text("Questions", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Questions", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
                         "10 questions · pass mark 8 correct",
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = inkMuted(0.75f),
                         fontSize = 12.sp,
                     )
                 }
             }
             OptionCard(selected = false, w = 273.dp, h = 64.dp, onClick = {}) {
                 Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
-                    Text("Times tables", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Times tables", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
                         "2 to 12, random each time",
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = inkMuted(0.75f),
                         fontSize = 12.sp,
                     )
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Lock again after", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text("Lock again after", color = inkMuted(0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(4.dp))
         Text(
             "Per locked app session · 10 new questions to continue",
-            color = Color.White.copy(alpha = 0.75f),
+            color = inkMuted(0.75f),
             fontSize = 12.sp,
         )
         Spacer(Modifier.height(8.dp))
@@ -1237,7 +1304,7 @@ fun SettingsScreen(
                 ) {
                     Text(
                         if (minutes == 0) "Off" else "$minutes min",
-                        color = Color.White,
+                        color = inkFg(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.align(Alignment.Center),
@@ -1258,14 +1325,14 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 "Without overlay permission, questions are asked on the next open instead of over the app.",
-                color = Color.White.copy(alpha = 0.8f),
+                color = inkMuted(0.8f),
                 fontSize = 12.sp,
             )
         }
         Spacer(Modifier.height(12.dp))
         Text(
             "YouTube Kids is a profile inside the YouTube app. Use YouTube's own parent code to guard profile switching.",
-            color = Color.White.copy(alpha = 0.8f),
+            color = inkMuted(0.8f),
             fontSize = 12.sp,
             lineHeight = 16.sp,
             modifier = Modifier.width(560.dp),
@@ -1284,19 +1351,22 @@ fun SettingsScreen(
                 w = 300.dp,
                 h = 92.dp,
                 modifier = Modifier.focusRequester(exportBackupFocus).dpad(left = nav.rail),
+                glassBackground = false,
                 onClick = onExportBackup,
             ) {
-                Row(
-                    Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)).padding(horizontal = 18.dp),
+                GlassRow(
+                    Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(16.dp),
+                    padding = PaddingValues(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(38.dp))
+                    Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(38.dp))
                     Spacer(Modifier.width(16.dp))
                     Column {
-                        Text("Export setup", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Export setup", color = inkFg(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Favourites and order, wallpaper, glass, theme, icon style, prayer card, ticker and times-table lock (not the parent PIN)",
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = inkMuted(0.78f),
                             fontSize = 11.sp,
                             lineHeight = 14.sp,
                         )
@@ -1308,19 +1378,22 @@ fun SettingsScreen(
                 w = 300.dp,
                 h = 92.dp,
                 modifier = Modifier.focusRequester(restoreBackupFocus),
+                glassBackground = false,
                 onClick = onRestoreBackup,
             ) {
-                Row(
-                    Modifier.fillMaxSize().glass(RoundedCornerShape(16.dp)).padding(horizontal = 18.dp),
+                GlassRow(
+                    Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(16.dp),
+                    padding = PaddingValues(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(38.dp))
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(38.dp))
                     Spacer(Modifier.width(16.dp))
                     Column {
-                        Text("Restore from file", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Restore from file", color = inkFg(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Choose a backup file and review it before anything changes",
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = inkMuted(0.78f),
                             fontSize = 11.sp,
                             lineHeight = 14.sp,
                         )
@@ -1332,7 +1405,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 backupStatus,
-                color = Color.White.copy(alpha = 0.82f),
+                color = inkMuted(0.82f),
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1357,18 +1430,18 @@ fun SettingsScreen(
                     Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp)) {
                         Text(
                             if (dp == nowPart) "${dp.label} \u00B7 now" else dp.label,
-                            color = ui.wp.accent,
+                            color = inkAccent(ui.wp.accent),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
                             "${g.line1} ${g.line2}".trim().ifEmpty { g.top },
-                            color = Color.White,
+                            color = inkFg(),
                             fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(dp.hours, color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
+                        Text(dp.hours, color = inkMuted(0.7f), fontSize = 10.sp)
                     }
                 }
             }
@@ -1377,14 +1450,18 @@ fun SettingsScreen(
 
         // Home screen replacement guide
         SectionTitle("Make Unwind your Home screen", "So the Home button on your remote opens Unwind")
-        Column(Modifier.width(560.dp).glass(RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 14.dp)) {
+        GlassColumn(
+            Modifier.width(560.dp),
+            shape = RoundedCornerShape(18.dp),
+            padding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        ) {
             GuideStep(1, "Press the Home button on your remote.")
             GuideStep(2, "If the TV asks which Home app to use, pick Unwind, then choose Always.")
             GuideStep(3, "No question? Tap the button below and pick Unwind there.")
             Spacer(Modifier.height(6.dp))
             Text(
                 "To switch back: pick your TV's original Home app in the same place, or uninstall Unwind.",
-                color = Color.White.copy(alpha = 0.72f),
+                color = inkMuted(0.72f),
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
             )
@@ -1407,7 +1484,7 @@ private fun GalleryThumb(item: GalleryItem, modifier: Modifier, onClick: () -> U
     val thumb by produceState<ImageBitmap?>(null, item.uri) {
         value = withContext(Dispatchers.IO) { decodeThumb(ctx, item.uri, 480)?.asImageBitmap() }
     }
-    OptionCard(selected = false, w = 160.dp, h = 90.dp, modifier = modifier, onClick = onClick) {
+    OptionCard(selected = false, w = 160.dp, h = 90.dp, modifier = modifier, glassBackground = false, onClick = onClick) {
         val t = thumb
         if (t != null) {
             Image(t, contentDescription = item.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

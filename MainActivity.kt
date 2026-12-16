@@ -369,12 +369,15 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         val loaded = withContext(Dispatchers.IO) { loadWallpaper(ctx, settings) }
         if (loaded != null) wall = loaded
     }
-    // Glass needs blurred copies of the wallpaper, cut to the screen's shape
-    LaunchedEffect(wall, rootSize) {
+    // Glass needs blurred copies of the wallpaper, cut to the screen's
+    // shape. The Liquid copy also carries the launcher scrims below,
+    // so its panels and ink sampler see the real backdrop.
+    val scrimA = (0.45f + 0.35f * wp.luma).coerceIn(0.45f, 0.85f)
+    LaunchedEffect(wall, rootSize, scrimA) {
         val w = wall
         if (w != null && rootSize.width > 0 && rootSize.height > 0) {
             val aspect = rootSize.width.toFloat() / rootSize.height
-            backdrops = withContext(Dispatchers.Default) { makeBackdrops(w.bitmap, aspect) }
+            backdrops = withContext(Dispatchers.Default) { makeBackdrops(w.bitmap, aspect, scrimA) }
         }
     }
     // Bing image of the day: check when opened and then every half hour while the launcher is up
@@ -736,8 +739,6 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         Screen.Edit -> "Favorites"
         Screen.Settings, Screen.Gallery, Screen.Greeting -> "Preferences"
     }
-    val scrimA = (0.45f + 0.35f * wp.luma).coerceIn(0.45f, 0.85f)
-
     Box(
         Modifier
             .fillMaxSize()

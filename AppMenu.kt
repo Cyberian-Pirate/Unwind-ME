@@ -101,14 +101,22 @@ fun AppMenuDialog(
         val y = if (above >= 16.dp) above
         else (tileBottom + 34.dp).coerceAtMost(maxHeight - panelH - 16.dp)
         val shape = RoundedCornerShape(26.dp)
-        Column(
+        GlassColumn(
             Modifier
                 .offset(x = x, y = y)
-                .width(panelW)
-                .glass(shape)
-                .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
-                .pointerInput(app.pkg) { detectTapGestures { } }
-                .padding(14.dp),
+                .width(panelW),
+            shape = shape,
+            dim = 0.45f,
+            afterGlass = Modifier
+                .then(
+                    if (ui.settings.glass == GlassStyle.Liquid) {
+                        Modifier
+                    } else {
+                        Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+                    },
+                )
+                .pointerInput(app.pkg) { detectTapGestures { } },
+            padding = androidx.compose.foundation.layout.PaddingValues(14.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp),
@@ -135,7 +143,7 @@ fun AppMenuDialog(
                 Spacer(Modifier.width(12.dp))
                 Text(
                     app.label,
-                    color = Color.White,
+                    color = inkFg(),
                     fontSize = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -173,7 +181,7 @@ fun AppMenuDialog(
 private fun MenuDivider() {
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(1.dp)
-            .background(Color.White.copy(alpha = 0.14f)),
+            .background(inkDivider(0.14f)),
     )
 }
 
@@ -186,7 +194,7 @@ private fun MenuRow(item: MenuItem, modifier: Modifier = Modifier) {
         focused && item.danger -> DangerDark
         focused -> ui.wp.dark
         item.danger -> DangerRed
-        else -> Color.White
+        else -> inkFg()
     }
     Row(
         modifier
@@ -238,11 +246,11 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier
-                .width(560.dp)
-                .glass(RoundedCornerShape(24.dp))
-                .padding(horizontal = 36.dp, vertical = 28.dp),
+        GlassColumn(
+            Modifier.width(560.dp),
+            shape = RoundedCornerShape(24.dp),
+            dim = 0.55f,
+            padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
@@ -254,7 +262,7 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
             Spacer(Modifier.height(12.dp))
             Text(
                 "Uninstall ${app.label}?",
-                color = Color.White,
+                color = inkFg(),
                 fontSize = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -262,7 +270,7 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
             Spacer(Modifier.height(16.dp))
             Text(
                 "This removes the app from the TV, together with its data and sign-in.",
-                color = Color.White.copy(alpha = 0.9f),
+                color = inkMuted(0.9f),
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
                 textAlign = TextAlign.Center,
@@ -282,6 +290,7 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
                     w = 220.dp,
                     h = 56.dp,
                     modifier = Modifier.focusRequester(cancelFocus).dpad(right = uninstallFocus),
+                    glassBackground = false,
                     onClick = onCancel,
                 ) {
                     Box(
@@ -301,6 +310,7 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
                     w = 220.dp,
                     h = 56.dp,
                     modifier = Modifier.focusRequester(uninstallFocus).dpad(left = cancelFocus),
+                    glassBackground = false,
                     onClick = onUninstall,
                 ) {
                     Box(
@@ -327,26 +337,26 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
 @Composable
 fun MoveHintBar(label: String, modifier: Modifier = Modifier) {
     val ui = LocalUi.current
-    Row(
-        modifier
-            .glass(RoundedCornerShape(24.dp))
-            .padding(horizontal = 22.dp, vertical = 12.dp),
+    GlassRow(
+        modifier,
+        shape = RoundedCornerShape(24.dp),
+        padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "Moving $label:",
-            color = Color.White,
+            color = inkFg(),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.width(14.dp))
-        Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(18.dp))
-        Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = null, tint = inkAccent(ui.wp.accent), modifier = Modifier.size(18.dp))
         Text(
             " move  ·  OK drop here  ·  Back cancel",
-            color = Color.White.copy(alpha = 0.9f),
+            color = inkMuted(0.9f),
             fontSize = 15.sp,
             maxLines = 1,
         )

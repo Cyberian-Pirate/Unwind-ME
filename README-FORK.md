@@ -116,6 +116,23 @@ atau app kedua.
   timer guna Handler dalam servis banner solat sedia ada, dan
   lapisan soalan hanya wujud semasa ditunjuk.
 
+- Enjin Liquid Glass baharu dalam slot Liquid yang sama, jadi pilihan
+  Liquid sedia ada dan backup lama terus kekal. Normal kekal lalai
+  untuk pengguna baharu dan Frost tidak berubah. Liquid kini jernih
+  dengan biasan tepi, rim specular halus, tiada outline terang, dan
+  bayang lembut. Setiap panel menyampel wallpaper di belakangnya
+  sendiri: teks dan ikon bertukar terang atau gelap mengikut latar
+  panel itu, dengan lapisan penenang yang diselesaikan daripada
+  kontras yang diperlukan, jadi kad solat dan ticker kekal boleh
+  dibaca atas wallpaper Bing yang cerah. Mod malam memaksa ink terang
+  semula bila skrin dimalapkan. Panel dilukis dengan tiga jalur
+  biasan dan shader yang dicache; backdrop dibuat sekali di latar
+  belakang daripada satu salinan kerja kecil, dan panel yang bergerak
+  tidak menyampel semula sampai ia berhenti, jadi D-pad dan scroll
+  tidak membayar kos analisis setiap frame. Nama gaya dalam backup
+  kekal Liquid/Normal/Frost; nama upstream Clear/Tinted/Frosted juga
+  diterima semasa restore dan dipetakan ke gaya yang sama.
+
 ## Cara build (GitHub Actions)
 
 Fork ini tidak boleh dibina di komputer biasa tanpa Android SDK penuh.
@@ -178,6 +195,13 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
   pemilih app berkunci dan aktiviti lapisan kunci semula atas app.
   `PrayerBannerService.kt` turut pegang callback timer interval dan
   banner amaran 1 minit, jadi tiada servis baharu.
+- `Glass.kt`: backdrop Normal/Frost/Liquid dari satu salinan kerja
+  wallpaper, scrim launcher dibakar ke dalam salinan Liquid, dan
+  shader backdrop yang dicache supaya lukisan panel tidak membuat
+  objek baharu setiap frame.
+- `LiquidGlass.kt`: enjin Liquid baharu, biasan tiga jalur, rim
+  specular, bayang lembut, ink adaptif setiap panel, dan wrapper
+  GlassBox/GlassColumn/GlassRow yang dipakai semua permukaan kaca.
 - `AndroidManifest.xml`: permission overlay, foreground service dan
   boot, daftar servis dan receiver.
 - `.github/workflows/build.yml`: bina dan edar APK release sahaja.
@@ -194,6 +218,10 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
 - Ikon yang hanya sediakan aset resolusi kecil tetap tidak boleh jadi
   lebih tajam daripada sumbernya; full-bleed dan cache 256px hanya
   elakkan launcher sendiri melembutkan lagi ikon itu.
+- Ink adaptif Liquid dinilai dari wallpaper launcher. Panel atas app
+  lain (kunci sifir, banner) tidak boleh menyampel app di belakangnya,
+  jadi panel itu kekal lebih gelap dan banner kekal bertint cukup
+  untuk teks putihnya.
 - Kunci sifir hanya menyekat pembukaan melalui launcher Unwind.
   Recent apps, notifikasi, arahan suara, app lain yang membuka app
   berkunci dan launcher lain tidak disekat sepenuhnya. Launcher juga

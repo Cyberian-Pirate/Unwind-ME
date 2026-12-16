@@ -537,6 +537,30 @@ private fun PinDots(filled: Int, error: Boolean) {
     }
 }
 
+@Composable
+private fun MyStarsCard(value: String, label: String, modifier: Modifier) {
+    GlassBox(
+        modifier.height(72.dp),
+        shape = RoundedCornerShape(16.dp),
+        dim = 0.45f,
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                value,
+                color = inkFg(),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(label, color = inkMuted(0.72f), fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
 private enum class LockMode { Questions, Pin, Passed, Failed }
 
 /**
@@ -551,6 +575,7 @@ fun TimesTableLockDialog(
     intervalMinutes: Int,
     relock: Boolean,
     pinSet: Boolean,
+    appPkg: String = "",
     onPass: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -566,6 +591,13 @@ fun TimesTableLockDialog(
     var feedback by remember(appLabel, relock, attempt) { mutableStateOf<Boolean?>(null) }
     var pinEntry by remember(appLabel, relock) { mutableStateOf("") }
     var pinError by remember(appLabel, relock) { mutableStateOf(false) }
+    // Per-question results for statistics, written once when the set
+    // finishes. The summary feeds the My stars screen after a pass.
+    val results = remember(appLabel, relock, attempt) {
+        mutableListOf<Pair<TimesQuestion, Boolean>>()
+    }
+    var stars by remember(appLabel, relock) { mutableStateOf<LockStatsSummary?>(null) }
+    var finished by remember(appLabel, relock) { mutableStateOf(false) }
     val parentFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val question = questions[index.coerceIn(0, questions.lastIndex)]
@@ -575,14 +607,22 @@ fun TimesTableLockDialog(
         if (attempt > 0) mode = LockMode.Questions
     }
 
+    fun finishPass() {
+        if (finished) return
+        finished = true
+        onPass()
+    }
+
     fun submitAnswer() {
         if (mode != LockMode.Questions || feedback != null || answer.isEmpty()) return
         val right = answer.toIntOrNull() == question.answer
         feedback = right
         if (right) correct++
+        results += question to right
         scope.launch {
             delay(900)
             if (index >= questions.lastIndex) {
+                stars = LockStats.recordSession(ctx, appPkg, appLabel, results.toList())
                 mode = if (correct >= 8) LockMode.Passed else LockMode.Failed
             } else {
                 index++
@@ -621,7 +661,8 @@ fun TimesTableLockDialog(
         if (mode == LockMode.Pin && pinEntry.length == 4) {
             if (ParentPin.verify(ctx, pinEntry)) {
                 pinEntry = ""
-                onPass()
+                LockStats.recordBypass(ctx, appPkg, appLabel)
+                finishPass()
             } else {
                 pinError = true
                 delay(800)
@@ -632,8 +673,9 @@ fun TimesTableLockDialog(
     }
     LaunchedEffect(mode) {
         if (mode == LockMode.Passed) {
-            delay(1200)
-            onPass()
+            // Long enough to read My stars; OK skips straight through.
+            delay(3600)
+            finishPass()
         } else if (mode == LockMode.Failed) {
             delay(150)
             runCatching { retryFocus.requestFocus() }
@@ -664,6 +706,7 @@ fun TimesTableLockDialog(
                         e.key == Key.Delete || e.key == Key.Backspace -> { deleteDigit(); true }
                         e.key == Key.Enter || e.key == Key.NumPadEnter -> {
                             if (mode == LockMode.Questions) submitAnswer()
+                            if (mode == LockMode.Passed) finishPass()
                             true
                         }
                         else -> false
@@ -739,7 +782,7 @@ fun TimesTableLockDialog(
                     Column(Modifier.weight(1f)) {
                         Text(
                             when {
-                                mode == LockMode.Passed -> "Great job!"
+                                mode == LockMode.Passed -> "My stars"
                                 mode == LockMode.Failed -> "Good try!"
                                 relock -> "Time for more times tables"
                                 else -> "$appLabel is locked"
@@ -753,7 +796,8 @@ fun TimesTableLockDialog(
                         Text(
                             when {
                                 mode == LockMode.Passed ->
-                                    "You got $correct out of 10. Opening $appLabel..."
+                                    "+${stars?.starsToday ?: correct} stars today · great job! " +
+                                        "Opening $appLabel..."
                                 mode == LockMode.Failed ->
                                     "You got $correct out of 10. Get 8 correct to open $appLabel."
                                 relock && intervalMinutes > 0 ->
@@ -771,7 +815,80 @@ fun TimesTableLockDialog(
                 Spacer(Modifier.height(18.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(inkDivider(0.14f)))
                 Spacer(Modifier.height(20.dp))
-                if (mode == LockMode.Passed || mode == LockMode.Failed) {
+                if (mode == LockMode.Passed) {
+                    // My stars: calm progress for the child. No fail
+                    // scores and no parent bypasses are shown here.
+                    val s = stars
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFF2C14E),
+                            modifier = Modifier.size(74.dp),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "${s?.totalStars ?: correct} stars",
+                            color = inkFg(),
+                            fontSize = 40.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MyStarsCard(
+                                if ((s?.streakDays ?: 1) == 1) "1 day"
+                                else "${s?.streakDays ?: 1} days",
+                                "streak",
+                                Modifier.weight(1f),
+                            )
+                            MyStarsCard("${s?.bestScore ?: correct} / 10", "best score", Modifier.weight(1f))
+                            MyStarsCard(
+                                String.format(Locale.US, "%.1f", s?.averageScore ?: correct.toDouble()),
+                                "average",
+                                Modifier.weight(1f),
+                            )
+                        }
+                        if (s != null) {
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    "Next milestone · ${s.nextMilestone} stars",
+                                    color = inkFg(),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    "${s.nextMilestone - s.totalStars} to go",
+                                    color = inkMuted(0.75f),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                Modifier.fillMaxWidth().height(11.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(inkFg().copy(alpha = 0.14f)),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(
+                                            (s.totalStars.toFloat() / s.nextMilestone)
+                                                .coerceIn(0f, 1f),
+                                        )
+                                        .height(11.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFF2C14E)),
+                                )
+                            }
+                        }
+                    }
+                } else if (mode == LockMode.Failed) {
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1338,6 +1455,7 @@ class TimesTableLockActivity : ComponentActivity() {
                     intervalMinutes = settings.lockIntervalMinutes,
                     relock = true,
                     pinSet = ParentPin.isSet(ctx),
+                    appPkg = pkg,
                     onPass = {
                         LockSessions.start(ctx, pkg, appLabel, settings.lockIntervalMinutes)
                         finish()

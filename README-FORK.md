@@ -115,6 +115,24 @@ atau app kedua.
   masuk backup Fasa 1; PIN tidak. Tiada servis atau thread baharu:
   timer guna Handler dalam servis banner solat sedia ada, dan
   lapisan soalan hanya wujud semasa ditunjuk.
+- Statistik sifir: setiap set soalan yang siap dan setiap langkauan
+  PIN parents direkod sekali di hujung sesi (skor, ketepatan setiap
+  sifir 2 hingga 12, app, masa, flag bypass). Rekod terperinci
+  disimpan 90 hari terakhir (had 500 rekod); jumlah bintang, skor
+  terbaik dan hari lulus disimpan sebagai agregat kecil supaya
+  bintang anak tidak susut bila rekod lama dibuang. Parents tengok
+  statistik di Preferences > Times-table lock > Statistics selepas
+  PIN: sesi hari ini dan minggu ini, skor purata, kadar lulus,
+  streak, sifir yang perlu latihan (hanya selepas minimum 10
+  percubaan) dan sesi terkini dengan tag Pass / Try again / Bypass.
+  Anak nampak skrin My stars sekejap selepas lulus: jumlah bintang
+  (satu bintang setiap jawapan betul dalam set lulus, tidak ditolak
+  bila gagal), bintang hari ini, streak, skor terbaik, purata dan
+  milestone seterusnya. Streak ialah hari berturut-turut dengan
+  sekurang-kurangnya satu lulus anak; bypass PIN tidak mengira.
+  Reset statistik dilindungi PIN dengan pengesahan. Statistik masuk
+  backup Fasa 1 supaya bintang kekal bila tukar TV; PIN dan hashnya
+  tetap tidak masuk backup.
 
 - Enjin Liquid Glass baharu dalam slot Liquid yang sama, jadi pilihan
   Liquid sedia ada dan backup lama terus kekal. Normal kekal lalai
@@ -190,6 +208,8 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
   malam sahaja, screensaver ikut malap, banner solat kekal terang.
   Default off; hidupkan di Preferences > Night mode. Setting mod malam
   dan tahapnya masuk backup Fasa 1, override malam ini tidak.
+- `LockStats.kt`: rekod dan agregat statistik sifir, skrin
+  statistik parents dan reset dilindungi PIN.
 - `TimesTableLock.kt`: kunci sifir, PIN parents hash bersalt dengan
   digit tersembunyi, sesi interval setiap app, dialog soalan/PIN,
   pemilih app berkunci dan aktiviti lapisan kunci semula atas app.

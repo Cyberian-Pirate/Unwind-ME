@@ -62,6 +62,8 @@ class BackupData(
     val favourites: List<String>,
     val folderMap: Map<String, String>,
     val fileName: String = "",
+    // Sanitised times-table statistics, or null for older backups.
+    val lockStats: JSONObject? = null,
 )
 
 private fun settingsJson(s: LauncherSettings): JSONObject {
@@ -100,6 +102,7 @@ private fun settingsJson(s: LauncherSettings): JSONObject {
 }
 
 private fun backupJson(
+    ctx: Context,
     settings: LauncherSettings,
     favourites: List<String>,
     folderMap: Map<String, String>,
@@ -113,14 +116,18 @@ private fun backupJson(
         .put("favourites", JSONArray(favourites))
         .put("folderMap", folders)
         .put("settings", settingsJson(settings))
+        // Family statistics travel with the backup so stars survive a
+        // TV change. The parent PIN and its hash never do.
+        .put("lockStats", LockStats.exportJson(ctx))
 }
 
 private fun backupBytes(
+    ctx: Context,
     settings: LauncherSettings,
     favourites: List<String>,
     folderMap: Map<String, String>,
 ): ByteArray {
-    val json = backupJson(settings, favourites, folderMap).toString(2).toByteArray(Charsets.UTF_8)
+    val json = backupJson(ctx, settings, favourites, folderMap).toString(2).toByteArray(Charsets.UTF_8)
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
         zip.putNextEntry(ZipEntry(BACKUP_ENTRY))
@@ -142,7 +149,7 @@ fun exportBackupToDownloads(
 ): String {
     val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
     val fileName = "unwind-backup-$stamp.zip"
-    val bytes = backupBytes(settings, favourites, folderMap)
+    val bytes = backupBytes(ctx, settings, favourites, folderMap)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val values = ContentValues().apply {
@@ -307,6 +314,7 @@ fun readBackup(ctx: Context, uri: Uri): BackupData {
         favourites = favourites.toList(),
         folderMap = folderMap,
         fileName = displayName(ctx, uri),
+        lockStats = LockStats.sanitize(root.optJSONObject("lockStats")),
     )
 }
 
@@ -362,8 +370,13 @@ fun RestoreWarningDialog(
             Spacer(Modifier.height(16.dp))
             Text(
                 "This will replace your current favourites and order, wallpaper, glass, theme, " +
-                    "icon style, prayer card, ticker and times-table lock settings. " +
-                    "The parent PIN is not in the backup and is not changed.",
+                    "icon style, prayer card, ticker and times-table lock settings" +
+                    (if (backup.lockStats != null) {
+                        ", including times-table statistics and stars"
+                    } else {
+                        ""
+                    }) +
+                    ". The parent PIN is not in the backup and is not changed.",
                 color = inkMuted(0.9f),
                 fontSize = 14.sp,
                 lineHeight = 19.sp,

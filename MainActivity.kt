@@ -92,6 +92,7 @@ private sealed class LockSettingsAction {
     object Toggle : LockSettingsAction()
     object PickApps : LockSettingsAction()
     object Restore : LockSettingsAction()
+    object Statistics : LockSettingsAction()
     class Interval(val minutes: Int) : LockSettingsAction()
 }
 
@@ -230,10 +231,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     var pendingLockAction by remember { mutableStateOf<LockSettingsAction?>(null) }
     var showLockedAppsPicker by remember { mutableStateOf(false) }
     var showForgotPin by remember { mutableStateOf(false) }
+    var showLockStats by remember { mutableStateOf(false) }
     var pinSetTick by remember { mutableIntStateOf(0) }
     val pinSet = remember(pinSetTick, settings) { ParentPin.isSet(ctx) }
     val lockOverlayOpen = lockApp != null || pinFlow != null ||
-        showLockedAppsPicker || showForgotPin
+        showLockedAppsPicker || showForgotPin || showLockStats
 
     val wp = wall?.wp ?: WALLPAPERS[settings.wallpaper.coerceIn(0, WALLPAPERS.lastIndex)]
     val storagePerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
@@ -357,6 +359,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             pendingLockAction = null
             showLockedAppsPicker = false
             showForgotPin = false
+            showLockStats = false
             menu = null
             confirmUninstall = null
             reorder = null
@@ -586,6 +589,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                 showLockedAppsPicker = true
             }
             LockSettingsAction.Restore -> openRestorePicker()
+            LockSettingsAction.Statistics -> {
+                settingsFocusReturn = "lockStats"
+                showLockStats = true
+            }
             is LockSettingsAction.Interval ->
                 updateSettings(settings.copy(lockIntervalMinutes = action.minutes))
         }
@@ -621,6 +628,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         // on this TV stays, and a TV without one sets a new PIN in
         // Preferences before parents can bypass.
         LockSessions.clearAll(ctx)
+        // Statistics in the backup replace the current ones so the
+        // child's stars come back; an older backup without them
+        // leaves current statistics alone. PIN is never restored.
+        backup.lockStats?.let { LockStats.restore(ctx, it) }
         pinSetTick++
         saved = backup.favourites
         prefs.edit().putString("favs", backup.favourites.joinToString(",")).apply()
@@ -883,6 +894,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             settingsFocusReturn = "parentPin"
                             showForgotPin = true
                         },
+                        onLockStats = {
+                            settingsFocusReturn = "lockStats"
+                            requireParentPin(LockSettingsAction.Statistics, "Parent PIN")
+                        },
                         onExportBackup = { exportBackup() },
                         onRestoreBackup = {
                             // A restore could otherwise switch the lock
@@ -1074,6 +1089,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     intervalMinutes = settings.lockIntervalMinutes,
                     relock = false,
                     pinSet = pinSet,
+                    appPkg = app.pkg,
                     onPass = {
                         lockApp = null
                         LockSessions.start(
@@ -1138,6 +1154,13 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             if (showForgotPin) {
                 ForgotPinDialog {
                     showForgotPin = false
+                    focusKick++
+                }
+            }
+
+            if (showLockStats) {
+                LockStatsDialog {
+                    showLockStats = false
                     focusKick++
                 }
             }

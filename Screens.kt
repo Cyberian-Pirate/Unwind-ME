@@ -853,6 +853,7 @@ fun SettingsScreen(
     onParentPin: () -> Unit,
     onLockInterval: (Int) -> Unit,
     onForgotPin: () -> Unit,
+    onLockStats: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onPickCustom: () -> Unit,
@@ -886,6 +887,7 @@ fun SettingsScreen(
     val lockedAppsFocus = remember { FocusRequester() }
     val parentPinFocus = remember { FocusRequester() }
     val lockIntervalFocus = remember { FocusRequester() }
+    val lockStatsFocus = remember { FocusRequester() }
     LaunchedEffect(focusKick) {
         delay(200)
         val target = when {
@@ -896,6 +898,7 @@ fun SettingsScreen(
             focusReturn == "lockedApps" -> lockedAppsFocus
             focusReturn == "parentPin" -> parentPinFocus
             focusReturn == "lockInterval" -> lockIntervalFocus
+            focusReturn == "lockStats" -> lockStatsFocus
             focusReturn?.startsWith("greeting:") == true -> {
                 val part = DayPart.values().firstOrNull { it.name == focusReturn.orEmpty().removePrefix("greeting:") }
                 part?.let { greetingFocus[it.ordinal] } ?: nav.content
@@ -1337,6 +1340,29 @@ fun SettingsScreen(
             lineHeight = 16.sp,
             modifier = Modifier.width(560.dp),
         )
+        Spacer(Modifier.height(14.dp))
+        OptionCard(
+            selected = false,
+            w = 560.dp,
+            h = 64.dp,
+            modifier = Modifier.focusRequester(lockStatsFocus).then(toRail),
+            onClick = onLockStats,
+        ) {
+            Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                Text("Statistics", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "Sessions, streak and tables to practise · parent PIN required",
+                    color = inkMuted(0.75f),
+                    fontSize = 12.sp,
+                )
+            }
+            Text(
+                "›",
+                color = inkMuted(0.75f),
+                fontSize = 22.sp,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
+            )
+        }
         if (pinSet) {
             Spacer(Modifier.height(12.dp))
             ActionCard("Forgot parent PIN?", toRail, 240.dp, onForgotPin)

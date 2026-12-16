@@ -79,6 +79,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -170,6 +172,9 @@ fun FocusButton(
 
 // ---------- App tiles ----------
 
+/** Where a tile sits on screen, in root pixels, so the long-press menu can anchor to it. */
+class TileAnchor(val centerX: Int, val top: Int, val bottom: Int)
+
 @Composable
 fun Tile(
     label: String,
@@ -178,17 +183,33 @@ fun Tile(
     highlight: Boolean = false,
     onFocus: () -> Unit = {},
     forceName: Boolean = false,
-    onLongPress: (() -> Unit)? = null,
+    moving: Boolean = false,
+    onLongPress: ((TileAnchor) -> Unit)? = null,
     content: @Composable BoxScope.(Dp, Boolean) -> Unit,
 ) {
     val ui = LocalUi.current
     var focused by remember { mutableStateOf(false) }
     var longFired by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.14f else 1f, animationSpec = LiquidSpring, label = "tile")
+    var pos by remember { mutableStateOf(IntOffset.Zero) }
+    // A tile being moved lifts higher than a merely focused one, so it
+    // reads as picked up rather than selected.
+    val scale by animateFloatAsState(
+        if (moving) 1.22f else if (focused) 1.14f else 1f,
+        animationSpec = LiquidSpring,
+        label = "tile",
+    )
     val d = 76.dp
+    val shape = ui.settings.shape.toShape()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tilePx = with(density) { d.toPx() }.roundToInt()
+    val colPx = with(density) { (d + 10.dp).toPx() }.roundToInt()
     Column(
         modifier
             .width(d + 10.dp)
+            .onGloballyPositioned {
+                val p = it.positionInRoot()
+                pos = IntOffset(p.x.roundToInt(), p.y.roundToInt())
+            }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .then(
                 if (onLongPress == null) {
@@ -205,7 +226,13 @@ fun Tile(
                             if (repeat >= 1) {
                                 if (!longFired) {
                                     longFired = true
-                                    onLongPress()
+                                    onLongPress(
+                                        TileAnchor(
+                                            centerX = pos.x + colPx / 2,
+                                            top = pos.y,
+                                            bottom = pos.y + tilePx,
+                                        ),
+                                    )
                                 }
                                 true
                             } else {
@@ -231,21 +258,62 @@ fun Tile(
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(d).glass(ui.settings.shape.toShape(), focused),
-            contentAlignment = Alignment.Center,
-        ) { content(this, d, focused) }
+        Box(contentAlignment = Alignment.Center) {
+            // Dashed landing slot behind the lifted tile while it is being moved
+            if (moving) {
+                Box(
+                    Modifier
+                        .size(d + 12.dp)
+                        .dashedRing(shape, ui.wp.accent),
+                )
+            }
+            Box(
+                Modifier
+                    .size(d)
+                    .then(
+                        if (moving) {
+                            Modifier.graphicsLayer {
+                                shadowElevation = 28f
+                                this.shape = shape
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .glass(shape, focused || moving),
+                contentAlignment = Alignment.Center,
+            ) { content(this, d, focused || moving) }
+        }
         if (ui.settings.showNames || forceName) {
             Spacer(Modifier.height(8.dp))
             Text(
                 label,
-                color = if (highlight) ui.wp.accent else Color.White.copy(alpha = if (focused) 1f else 0.88f),
+                color = if (highlight || moving) ui.wp.accent else Color.White.copy(alpha = if (focused) 1f else 0.88f),
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
+}
+
+/** A dashed outline in the tile's shape, marking where a moved tile will land. */
+private fun Modifier.dashedRing(shape: Shape, color: Color): Modifier = this.drawBehind {
+    val path = when (val o = shape.createOutline(size, layoutDirection, this)) {
+        is androidx.compose.ui.graphics.Outline.Rectangle -> androidx.compose.ui.graphics.Path().apply { addRect(o.rect) }
+        is androidx.compose.ui.graphics.Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(o.roundRect) }
+        is androidx.compose.ui.graphics.Outline.Generic -> o.path
+    }
+    drawPath(
+        path,
+        color,
+        style = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.5.dp.toPx(),
+            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                floatArrayOf(7.dp.toPx(), 6.dp.toPx()),
+            ),
+        ),
+    )
 }
 
 /** Maps dark pixels to [dark] and bright pixels to [light]: a two-tone version of any picture. */
@@ -261,25 +329,49 @@ private fun duotone(light: Color, dark: Color): ColorFilter {
 /**
  * The app's glyph. Themed: a clean single-color logo in the wallpaper's accent. If a logo can't be
  * isolated, the icon is shown as a small two-tone chip so every app still matches the theme.
+ *
+ * The full-color icon fills the whole tile, clipped to the tile shape, when
+ * the artwork reaches its frame (see AppEntry.fullBleed). Icons that would
+ * clip stay contained over their background color instead. [fullBleedOk] is
+ * false for the small folder mini tiles, which keep their old look.
  */
 @Composable
-fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false) {
+fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false, fullBleedOk: Boolean = true) {
     val ui = LocalUi.current
     val mask = app.mask
+    val shape = ui.settings.shape.toShape()
     val themed = ui.settings.iconStyle == IconStyle.Themed
     // Themed tiles stay single-color until focused, then show the app's
     // own full-color icon, like Glass TV's pill mode. Original style
     // always shows the full-color icon.
     val showOriginal = !themed || focused
     when {
+        showOriginal && fullBleedOk && app.fullBleed -> {
+            Image(
+                app.icon,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().clip(shape),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+            )
+            // Glass draws behind the tile content, so the rim and focus
+            // ring are redrawn over the icon to keep the tile readable.
+            Box(
+                Modifier.fillMaxSize().border(
+                    if (focused) 2.5.dp else 1.dp,
+                    Color.White.copy(alpha = if (focused) 1f else 0.35f),
+                    shape,
+                ),
+            )
+        }
         showOriginal -> {
             if (app.bg.alpha > 0f) {
-                Box(Modifier.fillMaxSize().clip(ui.settings.shape.toShape()).background(app.bg))
+                Box(Modifier.fillMaxSize().clip(shape).background(app.bg))
             }
             Image(
                 app.icon,
                 contentDescription = null,
-                modifier = Modifier.size(d * 0.62f),
+                modifier = Modifier.size(d * if (fullBleedOk) 0.8f else 0.62f),
                 contentScale = ContentScale.Fit,
                 filterQuality = FilterQuality.High,
             )

@@ -2,11 +2,15 @@ package com.unwind.launcher
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.Color
@@ -22,23 +26,28 @@ class AppEntry(
     val pkg: String,
     val label: String,
     val intent: Intent,
-    val icon: ImageBitmap,  // full-color icon, pre-scaled to the size it's drawn at
+    val icon: ImageBitmap,  // full-color icon at 256px, sharp enough for a full-tile draw
     val mask: ImageBitmap?, // white glyph with alpha, cropped tight; null when no clean glyph could be isolated
     val bg: Color,          // the icon's own background color (Transparent if it has none)
     val folder: String = "Other", // automatic folder, from the app's category
+    // True when the icon fills its frame edge to edge, so it can be drawn
+    // full-bleed across the whole tile. Transparent or edge-hugging logos
+    // stay contained instead, so nothing gets clipped by the tile shape.
+    val fullBleed: Boolean = false,
 )
 
 /** Icons are expensive to analyze, so each one is built once per app launch of the launcher. */
-private class Built(val icon: ImageBitmap, val mask: ImageBitmap?, val bg: Color)
+private class Built(val icon: ImageBitmap, val mask: ImageBitmap?, val bg: Color, val fullBleed: Boolean)
 
 private val iconCache = HashMap<String, Built>()
 
 fun loadApps(ctx: Context): List<AppEntry> {
     val pm = ctx.packageManager
     val density = ctx.resources.displayMetrics.density
-    // Tiles are 76dp; the glyph box is 58% of that and the full icon 62%. Aim a little above for crisp scaling.
+    // Tiles are 76dp; the glyph box is 58% of that. Aim a little above for crisp scaling.
+    // The full-color icon is cached at 256px (see buildIcon), so it stays
+    // sharp drawn full-tile and upscaled by the 4K panel.
     val maskPx = (76f * 0.58f * density * 1.12f).roundToInt().coerceIn(64, WORK)
-    val iconPx = (76f * 0.62f * density * 1.12f).roundToInt().coerceIn(64, WORK)
     val out = LinkedHashMap<String, AppEntry>()
     for (cat in listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)) {
         val query = Intent(Intent.ACTION_MAIN).addCategory(cat)
@@ -50,14 +59,35 @@ fun loadApps(ctx: Context): List<AppEntry> {
                 .setClassName(pkg, ri.activityInfo.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val key = "$pkg/${ri.activityInfo.name}@$maskPx"
-            val built = builtFor(key, { ri.loadIcon(pm) }, maskPx, iconPx)
+            val built = builtFor(key, { loadBestIcon(ctx, ri) }, maskPx)
             out[pkg] = AppEntry(
                 pkg, ri.loadLabel(pm).toString(), launch, built.icon, built.mask, built.bg,
                 folderFor(ri.activityInfo.applicationInfo, pkg),
+                built.fullBleed,
             )
         }
     }
     return out.values.sortedBy { it.label.lowercase() }
+}
+
+/**
+ * The largest icon asset the app ships, not just the TV's density bucket.
+ * loadIcon() caps out at xhdpi on this TV, which left focused icons soft
+ * once the tile swelled and the panel upscaled them. Falls back to the
+ * normal icon when the resource can't be read (split APKs, odd themes).
+ */
+private fun loadBestIcon(ctx: Context, ri: ResolveInfo): Drawable {
+    val pm = ctx.packageManager
+    val resId = ri.activityInfo.iconResource
+    if (resId != 0) {
+        try {
+            val res = pm.getResourcesForApplication(ri.activityInfo.applicationInfo)
+            res.getDrawableForDensity(resId, DisplayMetrics.DENSITY_XXXHIGH, null)?.let { return it }
+        } catch (e: Exception) {
+            // fall through to the normal icon below
+        }
+    }
+    return ri.loadIcon(pm)
 }
 
 // ---------- Automatic folders ----------
@@ -128,37 +158,122 @@ fun openWifiSettings(ctx: Context) = tryStart(ctx, Intent(Settings.ACTION_WIFI_S
 fun openHomeSettings(ctx: Context) =
     tryStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS), Intent(Settings.ACTION_SETTINGS))
 
+/** Android's own app info page for one package (long-press menu). */
+fun openAppInfo(ctx: Context, pkg: String) = tryStart(
+    ctx,
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")),
+    Intent(Settings.ACTION_SETTINGS),
+)
+
+/**
+ * Hands off to Android's own uninstall screen, which asks again before
+ * anything is removed. The launcher's confirmation dialog is only the
+ * first of the two.
+ */
+fun requestUninstall(ctx: Context, pkg: String) = tryStart(
+    ctx,
+    Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")),
+)
+
 // ---------- Turning an app icon into a tintable glyph ----------
 
-/** Icons are analyzed at this size, then shrunk to the exact size they're shown at. */
+/** Icons are analyzed and cached at this size, then scaled by the GPU to the size they're shown at. */
 private const val WORK = 256
 
 private class Glyph(val mask: Bitmap?, val bg: Color)
 
-private fun buildIcon(d: Drawable, maskPx: Int, iconPx: Int): Built {
-    val full = d.toBitmap(WORK, WORK, Bitmap.Config.ARGB_8888)
+/**
+ * Renders the full-color icon at [WORK]px. Adaptive icons are drawn on a
+ * 108dp canvas with a 72dp viewport; scaling by 108/72 crops to the
+ * viewport, the same area the system mask shows. Without the crop the
+ * logo shrinks into the safe zone and floats in its background square.
+ */
+private fun renderFull(d: Drawable): Bitmap {
+    val bmp = Bitmap.createBitmap(WORK, WORK, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    if (Build.VERSION.SDK_INT >= 26 && d is AdaptiveIconDrawable) {
+        val s = WORK * 108f / 72f
+        val off = (WORK - s) / 2f
+        d.setBounds(off.roundToInt(), off.roundToInt(), (off + s).roundToInt(), (off + s).roundToInt())
+    } else {
+        d.setBounds(0, 0, WORK, WORK)
+    }
+    d.draw(canvas)
+    return bmp
+}
+
+/**
+ * Can this icon fill the whole tile? Yes when its artwork reaches every
+ * edge (a solid background) and the logo itself keeps a margin, so
+ * clipping to the tile shape cuts background, not logo. Transparent
+ * edges or a logo hugging the frame stay contained instead.
+ */
+private fun isFullBleed(bmp: Bitmap): Boolean {
+    val w = bmp.width
+    val h = bmp.height
+    val px = IntArray(w * h)
+    bmp.getPixels(px, 0, w, 0, 0, w, h)
+    val ring = max(2, min(w, h) / 32)
+    var total = 0
+    var clear = 0
+    val border = ArrayList<Int>()
+    for (y in 0 until h) for (x in 0 until w) {
+        if (x < ring || y < ring || x >= w - ring || y >= h - ring) {
+            total++
+            val p = px[y * w + x]
+            if ((p ushr 24) < 40) clear++ else border.add(p)
+        }
+    }
+    // Transparent frame: the logo floats, clipping would cut into it.
+    if (border.isEmpty() || clear > total / 4) return false
+    // Logo margin against the frame, measured against the border color.
+    val n = border.size
+    val rs = IntArray(n); val gs = IntArray(n); val bs = IntArray(n)
+    for (i in 0 until n) {
+        val p = border[i]
+        rs[i] = (p shr 16) and 255; gs[i] = (p shr 8) and 255; bs[i] = p and 255
+    }
+    rs.sort(); gs.sort(); bs.sort()
+    val bg = (0xFF shl 24) or (rs[n / 2] shl 16) or (gs[n / 2] shl 8) or bs[n / 2]
+    var minX = w; var minY = h; var maxX = -1; var maxY = -1
+    for (y in 0 until h) for (x in 0 until w) {
+        val p = px[y * w + x]
+        if ((p ushr 24) > 40 && dist(p, bg) > 0.18f) {
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+            if (x > maxX) maxX = x
+            if (y > maxY) maxY = y
+        }
+    }
+    if (maxX < 0) return true // plain background, nothing to clip
+    val margin = min(min(minX, minY), min(w - 1 - maxX, h - 1 - maxY))
+    return margin >= w * 0.03f
+}
+
+private fun buildIcon(d: Drawable, maskPx: Int): Built {
+    val full = renderFull(d)
     var layered: Glyph? = null
     if (Build.VERSION.SDK_INT >= 26 && d is AdaptiveIconDrawable) {
         layered = adaptiveGlyph(d)
     }
     val glyph = layered ?: extractGlyph(full, 0)
     val mask = glyph.mask?.let { fitDown(it, maskPx).asImageBitmap() }
-    return Built(fitDown(full, iconPx).asImageBitmap(), mask, glyph.bg)
+    return Built(full.asImageBitmap(), mask, glyph.bg, isFullBleed(full))
 }
 
-private fun builtFor(key: String, drawable: () -> Drawable, maskPx: Int, iconPx: Int): Built {
+private fun builtFor(key: String, drawable: () -> Drawable, maskPx: Int): Built {
     val cached = iconCache[key]
     if (cached != null) return cached
     val d = drawable()
     val b = try {
-        buildIcon(d, maskPx, iconPx)
+        buildIcon(d, maskPx)
     } catch (e: Throwable) {
         val plain = try {
-            d.toBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
+            renderFull(d)
         } catch (e2: Throwable) {
-            Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
+            Bitmap.createBitmap(WORK, WORK, Bitmap.Config.ARGB_8888)
         }
-        Built(plain.asImageBitmap(), null, Color.Transparent)
+        Built(plain.asImageBitmap(), null, Color.Transparent, false)
     }
     iconCache[key] = b
     return b

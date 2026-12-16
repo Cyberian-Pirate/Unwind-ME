@@ -22,6 +22,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -38,6 +44,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -55,8 +66,7 @@ import kotlinx.coroutines.withContext
 import java.util.Date
 
 // Pinned to Home the first time it runs (only apps that are installed show up).
-private val DEFAULT_FAVS = listOf(
-    "com.google.android.youtube.tv",
+private val DEFAULT_FAVS = listOf(    "com.google.android.youtube.tv",
     "com.netflix.ninja",
     "com.amazon.amazonvideo.livingroom",
     "in.startv.hotstar",
@@ -64,6 +74,20 @@ private val DEFAULT_FAVS = listOf(
     "com.jio.media.ondemand",
     "com.apple.atve.androidtv.appletv",
     "com.spotify.tv.android",
+)
+
+/** The long-press menu, anchored to the tile it was opened from. */
+private class MenuState(
+    val app: AppEntry,
+    val anchor: TileAnchor,
+    val fromHome: Boolean,
+)
+
+/** A favourite being moved along the Home row; [current] is shown live, [original] is the cancel target. */
+private class Reorder(
+    val pkg: String,
+    val original: List<String>,
+    val current: List<String>,
 )
 
 class MainActivity : ComponentActivity() {
@@ -160,6 +184,15 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     val dateLine = remember(tick, holidays) { formatDateLine(Date(), holidays[todayKey()]) }
     var moveApp by remember { mutableStateOf<AppEntry?>(null) }
     val moveFocus = remember { FocusRequester() }
+    // Long-press menu, its uninstall confirmation, and Home reorder mode
+    var menu by remember { mutableStateOf<MenuState?>(null) }
+    var confirmUninstall by remember { mutableStateOf<AppEntry?>(null) }
+    var reorder by remember { mutableStateOf<Reorder?>(null) }
+    // After dropping a moved tile with OK, the matching key release must
+    // not fall through to the tile and launch the app.
+    var swallowOk by remember { mutableStateOf(false) }
+    // Which Home tile focus returns to when the menu closes
+    var homeFocusIndex by remember { mutableIntStateOf(0) }
 
     val wp = wall?.wp ?: WALLPAPERS[settings.wallpaper.coerceIn(0, WALLPAPERS.lastIndex)]
     val storagePerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
@@ -252,6 +285,9 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         if (homeTick > 0) {
             screen = Screen.Home
             popup = Popup.None
+            menu = null
+            confirmUninstall = null
+            reorder = null
             focusKick++
         }
     }
@@ -315,13 +351,89 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     }
 
     val installed = apps.map { it.pkg }.toSet()
-    val favPkgs: List<String> = saved ?: DEFAULT_FAVS.filter { it in installed }
+    val baseFavPkgs: List<String> = saved ?: DEFAULT_FAVS.filter { it in installed }
+    // While a favourite is being moved, Home shows the live order; it is
+    // only saved when the tile is dropped.
+    val favPkgs: List<String> = reorder?.current ?: baseFavPkgs
     val favApps = favPkgs.mapNotNull { p -> apps.firstOrNull { it.pkg == p } }
 
-    fun toggleFav(pkg: String) {
-        val next = if (pkg in favPkgs) favPkgs - pkg else favPkgs + pkg
+    fun saveFavs(next: List<String>) {
         saved = next
         prefs.edit().putString("favs", next.joinToString(",")).apply()
+    }
+
+    fun toggleFav(pkg: String) {
+        saveFavs(if (pkg in baseFavPkgs) baseFavPkgs - pkg else baseFavPkgs + pkg)
+    }
+
+    // ---------- Long-press menu and Home reorder ----------
+
+    fun openMenu(app: AppEntry, anchor: TileAnchor, fromHome: Boolean, homeIndex: Int = 0) {
+        if (fromHome) homeFocusIndex = homeIndex
+        menu = MenuState(app, anchor, fromHome)
+    }
+
+    fun closeMenu(refocus: Boolean = true) {
+        menu = null
+        confirmUninstall = null
+        if (refocus) focusKick++
+    }
+
+    fun startMove(app: AppEntry) {
+        menu = null
+        reorder = Reorder(app.pkg, baseFavPkgs, baseFavPkgs)
+        // Focus lands on the tile being moved, wherever it sits in the row
+        homeFocusIndex = baseFavPkgs.indexOf(app.pkg).coerceAtLeast(0)
+        focusKick++
+    }
+
+    fun shiftMove(dir: Int) {
+        val r = reorder ?: return
+        val i = r.current.indexOf(r.pkg)
+        val j = i + dir
+        if (i < 0 || j !in r.current.indices) return
+        val next = r.current.toMutableList()
+        val tmp = next[i]; next[i] = next[j]; next[j] = tmp
+        reorder = Reorder(r.pkg, r.original, next)
+        homeFocusIndex = j
+    }
+
+    fun dropMove() {
+        val r = reorder ?: return
+        saveFavs(r.current)
+        reorder = null
+    }
+
+    fun cancelMove() {
+        reorder = null
+    }
+
+    fun menuItems(state: MenuState): List<MenuItem> {
+        val app = state.app
+        val isFav = app.pkg in baseFavPkgs
+        val items = mutableListOf<MenuItem>()
+        if (state.fromHome) {
+            items += MenuItem(Icons.Rounded.OpenWith, "Move") { startMove(app) }
+        }
+        if (isFav) {
+            items += MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from Home") {
+                toggleFav(app.pkg)
+                closeMenu()
+            }
+        } else {
+            items += MenuItem(Icons.Rounded.AddCircleOutline, "Add to Home") {
+                toggleFav(app.pkg)
+                closeMenu()
+            }
+        }
+        items += MenuItem(Icons.Rounded.Info, "App info") {
+            closeMenu()
+            openAppInfo(ctx, app.pkg)
+        }
+        items += MenuItem(Icons.Rounded.Delete, "Uninstall", danger = true) {
+            confirmUninstall = app
+        }
+        return items
     }
 
     fun requestLocation() {
@@ -418,12 +530,26 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         focusKick++
     }
     BackHandler(enabled = moveApp != null) { moveApp = null }
+    // Back closes the uninstall confirmation back to the menu first,
+    // then the menu itself, then cancels a move in progress.
+    BackHandler(enabled = confirmUninstall != null) { confirmUninstall = null }
+    BackHandler(enabled = menu != null && confirmUninstall == null) { closeMenu() }
+    BackHandler(enabled = reorder != null) { cancelMove() }
     // When Unwind is the Home app, Back on the Home page does nothing (it shouldn't close the launcher)
-    BackHandler(enabled = isHome && screen == Screen.Home && popup == Popup.None) { }
+    BackHandler(
+        enabled = isHome && screen == Screen.Home && popup == Popup.None &&
+            menu == null && reorder == null && confirmUninstall == null,
+    ) { }
     BackHandler(enabled = popup != Popup.None) { closePopup() }
 
     LaunchedEffect(screen) {
         if (screen != Screen.Apps) openFolder = null
+        // Leaving Home abandons any menu or half-finished move
+        if (screen != Screen.Home) {
+            menu = null
+            confirmUninstall = null
+            reorder = null
+        }
     }
 
     fun moveTo(app: AppEntry, folder: String?) {
@@ -450,10 +576,50 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     }
     val scrimA = (0.45f + 0.35f * wp.luma).coerceIn(0.45f, 0.85f)
 
-    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { rootSize = it }) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { rootSize = it }
+            // While a favourite is being moved, Left/Right swap it along
+            // the row and OK drops it. Intercepted here, before the tile,
+            // so focus never wanders and OK never launches the app.
+            .onPreviewKeyEvent { e ->
+                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                when {
+                    swallowOk && ok -> {
+                        if (e.type == KeyEventType.KeyUp) swallowOk = false
+                        true
+                    }
+                    reorder != null -> when {
+                        e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown -> {
+                            shiftMove(-1); true
+                        }
+                        e.key == Key.DirectionRight && e.type == KeyEventType.KeyDown -> {
+                            shiftMove(1); true
+                        }
+                        ok -> {
+                            if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                                dropMove()
+                                swallowOk = true
+                            }
+                            true
+                        }
+                        e.key == Key.DirectionUp || e.key == Key.DirectionDown -> true
+                        else -> false
+                    }
+                    else -> false
+                }
+            },
+    ) {
         CompositionLocalProvider(LocalUi provides ui) {
-            // While a popup is open, nothing behind it can take focus.
-            Box(Modifier.fillMaxSize().focusProperties { canFocus = popup == Popup.None && !showIntro && moveApp == null && pendingRestore == null }) {
+            // While a popup or menu is open, nothing behind it can take focus.
+            Box(
+                Modifier.fillMaxSize().focusProperties {
+                    canFocus = popup == Popup.None && !showIntro && moveApp == null &&
+                        pendingRestore == null && menu == null && confirmUninstall == null
+                },
+            ) {
                 WallpaperLayer(wall)
                 // Soft scrims keep text readable on any wallpaper (stronger on bright pictures)
                 Box(
@@ -475,8 +641,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         prayer = prayerToday,
                         headlines = headlines,
                         dateLine = dateLine,
+                        movingPkg = reorder?.pkg,
+                        focusIndex = homeFocusIndex,
                         onLaunch = { launchApp(ctx, it) },
                         onAdd = { screen = Screen.Edit },
+                        onMenu = { app, index, anchor -> openMenu(app, anchor, fromHome = true, homeIndex = index) },
                     )
                     Screen.Apps -> if (settings.appsView == AppsView.Folders) {
                         AppFolders(
@@ -490,10 +659,16 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             onMove = { moveApp = it },
                         )
                     } else {
-                        AppGrid(apps, false, favPkgs.toSet(), focusKick, nav) { launchApp(ctx, it) }
+                        AppGrid(
+                            apps, false, favPkgs.toSet(), focusKick, nav,
+                            onMenu = { app, anchor -> openMenu(app, anchor, fromHome = false) },
+                        ) { launchApp(ctx, it) }
                     }
                     Screen.Edit -> AppGrid(apps, true, favPkgs.toSet(), focusKick, nav) { toggleFav(it.pkg) }
-                    Screen.Search -> SearchScreen(apps, focusKick, nav) { launchApp(ctx, it) }
+                    Screen.Search -> SearchScreen(
+                        apps, focusKick, nav,
+                        onMenu = { app, anchor -> openMenu(app, anchor, fromHome = false) },
+                    ) { launchApp(ctx, it) }
                     Screen.Settings -> SettingsScreen(
                         settings = settings,
                         focusKick = focusKick,
@@ -627,6 +802,44 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     onAuto = { moveTo(a, null) },
                     onDismiss = { moveApp = null },
                 )
+            }
+
+            // The menu stays composed under the uninstall confirmation so
+            // Back or Cancel returns to it; only one is visible at a time.
+            menu?.let { state ->
+                if (confirmUninstall == null) {
+                    AppMenuDialog(
+                        app = state.app,
+                        anchor = state.anchor,
+                        items = menuItems(state),
+                        onDismiss = { closeMenu() },
+                    )
+                }
+            }
+
+            confirmUninstall?.let { app ->
+                UninstallDialog(
+                    app = app,
+                    onCancel = { confirmUninstall = null },
+                    onUninstall = {
+                        closeMenu()
+                        requestUninstall(ctx, app.pkg)
+                    },
+                )
+            }
+
+            reorder?.let { r ->
+                val moving = favApps.firstOrNull { it.pkg == r.pkg }
+                if (moving != null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        MoveHintBar(
+                            label = moving.label,
+                            modifier = Modifier.padding(
+                                bottom = if (settings.showTicker) 52.dp else 28.dp,
+                            ),
+                        )
+                    }
+                }
             }
 
             AnimatedVisibility(visible = showIntro, enter = fadeIn(tween(400)), exit = fadeOut(tween(600))) {

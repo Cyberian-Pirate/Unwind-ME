@@ -97,7 +97,7 @@ private fun FolderCard(name: String, apps: List<AppEntry>, modifier: Modifier, o
                         for (c in 0..1) {
                             val a = shown.getOrNull(r * 2 + c)
                             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                if (a != null) AppGlyph(a, 44.dp)
+                                if (a != null) AppGlyph(a, 44.dp, fullBleedOk = false)
                             }
                         }
                     }
@@ -192,6 +192,8 @@ fun AppFolders(
                             ),
                         onClick = { onLaunch(app) },
                         forceName = true,
+                        // Inside a folder, holding OK keeps its old job:
+                        // move the app to another folder.
                         onLongPress = { onMove(app) },
                     ) { d, focused -> AppGlyph(app, d, focused) }
                 }

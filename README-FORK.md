@@ -67,6 +67,26 @@ atau app kedua.
 - Bila IconStyle Themed, tile yang tidak fokus kekal themed; tile yang
   fokus tunjuk ikon asal penuh warna. Bila IconStyle Original, semua
   tile kekal asal seperti dahulu.
+- Tahan OK pada app di Home membuka menu kaca frosted: Move, Remove
+  from Home, App info dan Uninstall (merah lembut, terasing di bawah).
+  Fokus awal pada Move, jadi tertahan OK dan tertekan OK sekali lagi
+  hanya masuk mod alih. Dalam mod alih, tile terangkat dengan gelang
+  aksen dan slot pendaratan putus-putus; ◀ ▶ alih, OK letak, Back
+  batal dan susunan asal kembali. Susunan baharu disimpan dan masuk
+  dalam backup Fasa 1. Menu yang sama ada di All apps dan Search
+  (Add to Home bila belum favourite, tiada Move di sana). Dalam
+  folder, tahan OK kekal membuka dialog pindah folder seperti dahulu.
+  Uninstall ada dialog sahkan sendiri (fokus awal Cancel) sebelum
+  skrin uninstall Android; permission REQUEST_DELETE_PACKAGES
+  ditambah untuk itu.
+- Ikon asal kini penuh satu tile (full-bleed) dan dipotong ikut bentuk
+  tile bila artwork ikon sampai ke tepi frame; ikon transparent atau
+  logo yang rapat ke tepi kekal contained supaya tidak terpotong.
+  Aset ikon density tertinggi diambil (xxxhdpi bila ada), adaptive
+  icon dirender dengan crop viewport yang betul, dan bitmap ikon
+  dicache pada 256px supaya tajam selepas panel 4K upscale UI 1080p.
+  Rim glass dan gelang fokus dilukis semula di atas ikon. Tile mini
+  dalam kad folder tidak berubah.
 
 ## Cara build (GitHub Actions)
 
@@ -109,6 +129,11 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
 - `MainActivity.kt`: mula servis banner, muat data solat dan berita,
   hantar ke HomeContent.
 - `Backup.kt`: export/restore satu fail dan dialog amaran restore.
+- `AppMenu.kt`: menu tahan OK (kaca frosted), dialog sahkan
+  uninstall, dan bar petunjuk mod alih.
+- `AppData.kt`: aset ikon density tertinggi, crop viewport adaptive
+  icon, cache ikon 256px, pengesanan full-bleed, helper App info dan
+  uninstall.
 - `Screens.kt`: kad solat dan ticker dalam HomeContent, seksyen
   "Waktu solat" dan "Backup & restore" dalam Preferences.
 - `Components.kt`: Tile hantar status fokus kepada content; tile fokus
@@ -127,6 +152,6 @@ Build jalan di GitHub Actions melalui `.github/workflows/build.yml`:
   meluncur di bawah kad solat. Layout Endless (default) tidak terjejas.
 - Banner solat tidak muncul bila TV tidur, dan waktu yang terlepas
   semasa tidur tidak ditunjuk lewat.
-- Ikon yang tiada mask dan tiada latar yang baik mungkin nampak kurang
-  kemas bila fokus dalam mod Themed; itu had data ikon asal, bukan
-  perubahan pada ikon.
+- Ikon yang hanya sediakan aset resolusi kecil tetap tidak boleh jadi
+  lebih tajam daripada sumbernya; full-bleed dan cache 256px hanya
+  elakkan launcher sendiri melembutkan lagi ikon itu.

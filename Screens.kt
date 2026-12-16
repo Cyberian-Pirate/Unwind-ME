@@ -103,10 +103,23 @@ import kotlin.math.roundToInt
 // ---------- Home ----------
 
 @Composable
-private fun HomeTile(app: AppEntry?, modifier: Modifier, onLaunch: (AppEntry) -> Unit, onAdd: () -> Unit) {
+private fun HomeTile(
+    app: AppEntry?,
+    modifier: Modifier,
+    moving: Boolean = false,
+    onLaunch: (AppEntry) -> Unit,
+    onAdd: () -> Unit,
+    onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
+) {
     val ui = LocalUi.current
     if (app != null) {
-        Tile(app.label, modifier, onClick = { onLaunch(app) }) { d, focused -> AppGlyph(app, d, focused) }
+        Tile(
+            app.label,
+            modifier,
+            onClick = { onLaunch(app) },
+            moving = moving,
+            onLongPress = if (onMenu == null) null else { anchor -> onMenu(app, anchor) },
+        ) { d, focused -> AppGlyph(app, d, focused) }
     } else {
         Tile("Add apps", modifier, onClick = onAdd) { _, _ ->
             Icon(Icons.Rounded.Add, contentDescription = null, tint = ui.wp.accent, modifier = Modifier.size(34.dp))
@@ -122,16 +135,25 @@ fun HomeContent(
     prayer: PrayerDay?,
     headlines: List<String>,
     dateLine: String = "",
+    movingPkg: String? = null,
+    focusIndex: Int = 0,
     onLaunch: (AppEntry) -> Unit,
     onAdd: () -> Unit,
+    onMenu: (AppEntry, Int, TileAnchor) -> Unit = { _, _, _ -> },
 ) {
     val ui = LocalUi.current
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val part = dayPartFor(hour)
     val greeting = ui.settings.greetings[part] ?: DEFAULT_GREETINGS.getValue(part)
+    // One focus target per favourite, so closing the long-press menu can
+    // put focus back on the tile it came from instead of the first tile.
+    val tileReqs = remember { HashMap<Int, FocusRequester>() }
+    fun reqFor(i: Int): FocusRequester =
+        if (i == 0) nav.content else tileReqs.getOrPut(i) { FocusRequester() }
     LaunchedEffect(favApps.size, focusKick) {
         delay(200)
-        runCatching { nav.content.requestFocus() }
+        val last = favApps.size // the "Add apps" tile sits after the favourites
+        runCatching { reqFor(focusIndex.coerceIn(0, last)).requestFocus() }
     }
 
     val stacked = ui.settings.homeLayout == HomeLayout.Stacked
@@ -165,10 +187,19 @@ fun HomeContent(
             if (!stacked) {
                 Spacer(Modifier.weight(1f))
                 // Endless row. With the dock on, the glass bar stays put and the apps slide across it.
+                val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val movingIndex = favApps.indexOfFirst { it.pkg == movingPkg }
+                // Keep the tile being moved on screen as it swaps along the row
+                LaunchedEffect(movingIndex) {
+                    if (movingIndex >= 0) {
+                        runCatching { rowState.animateScrollToItem(movingIndex) }
+                    }
+                }
                 Box(
                     if (dock) Modifier.padding(end = 24.dp).offset(x = -dockPad).glass(dockShape) else Modifier,
                 ) {
                     LazyRow(
+                        state = rowState,
                         horizontalArrangement = Arrangement.spacedBy(gap),
                         // vertical padding leaves room for the focused tile to swell without being clipped
                         contentPadding = PaddingValues(
@@ -181,10 +212,12 @@ fun HomeContent(
                         itemsIndexed(items, key = { _, a -> a?.pkg ?: "__add" }) { i, app ->
                             HomeTile(
                                 app,
-                                (if (i == 0) Modifier.focusRequester(nav.content) else Modifier)
+                                Modifier.focusRequester(reqFor(i))
                                     .dpad(left = if (i == 0) nav.rail else null, up = nav.pill),
-                                onLaunch,
-                                onAdd,
+                                moving = app != null && app.pkg == movingPkg,
+                                onLaunch = onLaunch,
+                                onAdd = onAdd,
+                                onMenu = { a, anchor -> onMenu(a, i, anchor) },
                             )
                         }
                     }
@@ -209,13 +242,15 @@ fun HomeContent(
                                 horizontalArrangement = Arrangement.spacedBy(gap),
                             ) {
                                 row.forEachIndexed { ci, app ->
-                                    val isFirst = ri == 0 && ci == 0
+                                    val index = ri * cols + ci
                                     HomeTile(
                                         app,
-                                        (if (isFirst) Modifier.focusRequester(nav.content) else Modifier)
+                                        Modifier.focusRequester(reqFor(index))
                                             .dpad(left = if (ci == 0) nav.rail else null, up = if (ri == 0) nav.pill else null),
-                                        onLaunch,
-                                        onAdd,
+                                        moving = app != null && app.pkg == movingPkg,
+                                        onLaunch = onLaunch,
+                                        onAdd = onAdd,
+                                        onMenu = { a, anchor -> onMenu(a, index, anchor) },
                                     )
                                 }
                             }
@@ -427,6 +462,7 @@ fun AppGrid(
     favs: Set<String>,
     focusKick: Int,
     nav: Nav,
+    onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
     onClick: (AppEntry) -> Unit,
 ) {
     val columns = 7
@@ -436,7 +472,7 @@ fun AppGrid(
     }
     Column(Modifier.fillMaxSize().padding(start = 163.dp, top = 84.dp, end = 40.dp)) {
         Text(
-            if (editing) "Press OK on an app to add it to Home or remove it." else "Press OK to open an app.",
+            if (editing) "Press OK on an app to add it to Home or remove it." else "Press OK to open an app. Hold OK for options.",
             color = Color.White.copy(alpha = 0.82f),
             fontSize = 14.sp,
         )
@@ -459,6 +495,9 @@ fun AppGrid(
                     onClick = { onClick(app) },
                     highlight = isFav,
                     forceName = true,
+                    // The favorites editor already toggles with OK, so the
+                    // long-press menu only lives on the plain All apps grid.
+                    onLongPress = if (editing || onMenu == null) null else { anchor -> onMenu(app, anchor) },
                 ) { d, focused -> AppGlyph(app, d, focused) }
             }
         }
@@ -490,7 +529,13 @@ fun KeyCap(label: String, w: Dp, modifier: Modifier, active: Boolean = false, on
 }
 
 @Composable
-fun SearchScreen(apps: List<AppEntry>, focusKick: Int, nav: Nav, onLaunch: (AppEntry) -> Unit) {
+fun SearchScreen(
+    apps: List<AppEntry>,
+    focusKick: Int,
+    nav: Nav,
+    onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
+    onLaunch: (AppEntry) -> Unit,
+) {
     val ui = LocalUi.current
     var query by remember { mutableStateOf("") }
     LaunchedEffect(focusKick) {
@@ -550,7 +595,13 @@ fun SearchScreen(apps: List<AppEntry>, focusKick: Int, nav: Nav, onLaunch: (AppE
                     contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
                 ) {
                     itemsIndexed(results, key = { _, a -> a.pkg }) { _, app ->
-                        Tile(app.label, Modifier.dpad(up = nav.pill), onClick = { onLaunch(app) }, forceName = true) { d, focused -> AppGlyph(app, d, focused) }
+                        Tile(
+                            app.label,
+                            Modifier.dpad(up = nav.pill),
+                            onClick = { onLaunch(app) },
+                            forceName = true,
+                            onLongPress = if (onMenu == null) null else { anchor -> onMenu(app, anchor) },
+                        ) { d, focused -> AppGlyph(app, d, focused) }
                     }
                 }
             }

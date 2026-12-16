@@ -531,38 +531,6 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         }
     }
 
-    fun executeLockAction(action: LockSettingsAction) {
-        when (action) {
-            LockSettingsAction.Toggle -> {
-                val enabling = !settings.lockEnabled
-                updateSettings(settings.copy(lockEnabled = enabling))
-                if (enabling && settings.lockedApps.isEmpty()) {
-                    settingsFocusReturn = "lockedApps"
-                    showLockedAppsPicker = true
-                }
-            }
-            LockSettingsAction.PickApps -> {
-                settingsFocusReturn = "lockedApps"
-                showLockedAppsPicker = true
-            }
-            LockSettingsAction.Restore -> openRestorePicker()
-            is LockSettingsAction.Interval ->
-                updateSettings(settings.copy(lockIntervalMinutes = action.minutes))
-        }
-    }
-
-    fun requireParentPin(action: LockSettingsAction, title: String) {
-        if (ParentPin.isSet(ctx)) {
-            pendingLockAction = action
-            pinFlowTitle = title
-            pinFlow = PinFlow.Verify
-        } else {
-            // First setup: choose the PIN, then carry on with the action.
-            pendingLockAction = action
-            pinFlow = PinFlow.Setup
-        }
-    }
-
     fun requestLocation() {
         locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
     }
@@ -597,6 +565,38 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         } catch (e: Exception) {
             backupStatus = "This TV has no file browser for choosing a backup."
             Toast.makeText(ctx, "This TV has no file browser", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun executeLockAction(action: LockSettingsAction) {
+        when (action) {
+            LockSettingsAction.Toggle -> {
+                val enabling = !settings.lockEnabled
+                updateSettings(settings.copy(lockEnabled = enabling))
+                if (enabling && settings.lockedApps.isEmpty()) {
+                    settingsFocusReturn = "lockedApps"
+                    showLockedAppsPicker = true
+                }
+            }
+            LockSettingsAction.PickApps -> {
+                settingsFocusReturn = "lockedApps"
+                showLockedAppsPicker = true
+            }
+            LockSettingsAction.Restore -> openRestorePicker()
+            is LockSettingsAction.Interval ->
+                updateSettings(settings.copy(lockIntervalMinutes = action.minutes))
+        }
+    }
+
+    fun requireParentPin(action: LockSettingsAction, title: String) {
+        if (ParentPin.isSet(ctx)) {
+            pendingLockAction = action
+            pinFlowTitle = title
+            pinFlow = PinFlow.Verify
+        } else {
+            // First setup: choose the PIN, then carry on with the action.
+            pendingLockAction = action
+            pinFlow = PinFlow.Setup
         }
     }
 

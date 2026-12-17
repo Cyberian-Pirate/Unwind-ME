@@ -260,6 +260,28 @@ object LockSessions {
 
     fun get(ctx: Context, pkg: String): LockSession? = validated(ctx)[pkg]
 
+    /**
+     * Like [get] but without converting a past-deadline Active session to
+     * Expired. The expiry callback in the service needs to see the session
+     * still Active so it can launch the re-lock layer; [validated] would
+     * mark it Expired first and the layer would never appear. Sessions
+     * from another day or boot are still dropped.
+     */
+    @Synchronized
+    fun getRaw(ctx: Context, pkg: String): LockSession? {
+        val sessions = load(ctx)
+        val s = sessions[pkg] ?: return null
+        val boot = bootCount(ctx)
+        if (s.dateKey != todayKey() ||
+            (s.bootCount >= 0 && boot >= 0 && s.bootCount != boot)
+        ) {
+            sessions.remove(pkg)
+            save(ctx, sessions)
+            return null
+        }
+        return s
+    }
+
     /** True when a paused session still has time left today. */
     fun hasTimeLeft(ctx: Context, pkg: String): Boolean {
         val s = get(ctx, pkg) ?: return false

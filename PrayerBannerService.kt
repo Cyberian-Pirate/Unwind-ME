@@ -442,7 +442,10 @@ class PrayerBannerService : Service() {
             LockSessions.clear(this, pkg)
             return
         }
-        val session = LockSessions.get(this, pkg)
+        // getRaw, not get: validated() would flip a past-deadline Active
+        // session to Expired before the guard below, so the re-lock layer
+        // would never launch over the foreground app.
+        val session = LockSessions.getRaw(this, pkg)
         if (session != null) {
             if (session.state != LockSessionState.Active) return
             val remaining = session.deadlineElapsed - android.os.SystemClock.elapsedRealtime()

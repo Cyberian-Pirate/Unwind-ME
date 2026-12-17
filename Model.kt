@@ -74,6 +74,12 @@ val DEFAULT_GREETINGS: Map<DayPart, Greeting> = mapOf(
 /** Where the wallpaper comes from. */
 enum class WallSource { Stock, Bing, Custom }
 
+/** Jenis soalan kunci: sifir sahaja, atau random semua subjek Tahun 3. */
+enum class LockQuestionMode(val label: String) {
+    Sifir("Sifir sahaja"),
+    Random("Random semua subjek"),
+}
+
 enum class NightLevel(val label: String) {
     Soft("Soft"), Standard("Standard"), Deep("Deep"),
 }
@@ -147,6 +153,7 @@ data class LauncherSettings(
     val lockEnabled: Boolean = false,
     val lockedApps: Set<String> = emptySet(),
     val lockIntervalMinutes: Int = 30,
+    val lockQuestionMode: LockQuestionMode = LockQuestionMode.Sifir,
 )
 
 private inline fun <reified T : Enum<T>> parseEnum(s: String?, def: T): T =
@@ -188,6 +195,7 @@ fun loadSettings(ctx: Context): LauncherSettings {
         lockedApps = p.getStringSet("lockedApps", emptySet())?.toSet() ?: emptySet(),
         lockIntervalMinutes = p.getInt("lockIntervalMinutes", d.lockIntervalMinutes)
             .takeIf { it in LOCK_INTERVAL_CHOICES } ?: d.lockIntervalMinutes,
+        lockQuestionMode = parseEnum(p.getString("lockQuestionMode", null), d.lockQuestionMode),
         greetings = DayPart.values().associateWith { part ->
             val parts = p.getString("greet_${part.name}", null)?.split(GREET_SEP)
             if (parts != null && parts.size == 3) Greeting(parts[0], parts[1], parts[2])
@@ -216,6 +224,7 @@ fun saveSettings(ctx: Context, s: LauncherSettings) {
         .putBoolean("lockEnabled", s.lockEnabled)
         .putStringSet("lockedApps", s.lockedApps)
         .putInt("lockIntervalMinutes", s.lockIntervalMinutes)
+        .putString("lockQuestionMode", s.lockQuestionMode.name)
         .also { e ->
             // Only greetings you changed are stored, so untouched ones keep following the defaults
             for (part in DayPart.values()) {

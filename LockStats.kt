@@ -64,6 +64,9 @@ data class LockStatRecord(
     val bypass: Boolean,
     // factor -> (attempts, correct); a 7 x 8 question counts for both.
     val factors: Map<Int, Pair<Int, Int>>,
+    // subject -> (attempts, correct) for the Tahun 3 quiz mode.
+    val subjects: Map<String, Pair<Int, Int>> = emptyMap(),
+    val quizMode: String = "Sifir",
 ) {
     val passed: Boolean get() = !bypass && score >= 8
 }
@@ -120,6 +123,16 @@ object LockStats {
                     if (attempts > 0) factors[factor] = attempts to correct
                 }
             }
+            val subjects = HashMap<String, Pair<Int, Int>>()
+            val sj = o.optJSONObject("subjects")
+            if (sj != null) {
+                for (name in QUIZ_SUBJECTS) {
+                    val pair = sj.optJSONArray(name) ?: continue
+                    val attempts = pair.optInt(0, 0).coerceIn(0, 10)
+                    val correct = pair.optInt(1, 0).coerceIn(0, attempts)
+                    if (attempts > 0) subjects[name] = attempts to correct
+                }
+            }
             out += LockStatRecord(
                 ts = ts,
                 pkg = o.optString("pkg").take(255),
@@ -127,6 +140,8 @@ object LockStats {
                 score = score,
                 bypass = bypass,
                 factors = factors,
+                subjects = subjects,
+                quizMode = if (o.optString("quizMode") == "Random") "Random" else "Sifir",
             )
         }
         return out
@@ -139,6 +154,10 @@ object LockStats {
             for ((factor, pair) in r.factors) {
                 factors.put(factor.toString(), JSONArray().put(pair.first).put(pair.second))
             }
+            val subjects = JSONObject()
+            for ((name, pair) in r.subjects) {
+                subjects.put(name, JSONArray().put(pair.first).put(pair.second))
+            }
             arr.put(
                 JSONObject()
                     .put("ts", r.ts)
@@ -146,7 +165,9 @@ object LockStats {
                     .put("label", r.label)
                     .put("score", r.score)
                     .put("bypass", r.bypass)
-                    .put("factors", factors),
+                    .put("factors", factors)
+                    .put("subjects", subjects)
+                    .put("quizMode", r.quizMode),
             )
         }
         return arr
@@ -182,6 +203,50 @@ object LockStats {
         if (score >= 8) {
             // One star per correct answer in a passed set; stars are
             // never taken away for a failed set.
+            edit.putInt(STATS_TOTAL_STARS, p.getInt(STATS_TOTAL_STARS, 0) + score)
+            if (score > p.getInt(STATS_BEST_SCORE, 0)) {
+                edit.putInt(STATS_BEST_SCORE, score)
+            }
+            val days = (passDays(ctx) + dayKey(now)).sorted().takeLast(400).toSet()
+            edit.putStringSet(STATS_PASS_DAYS, days)
+        }
+        edit.apply()
+        return summary(ctx)
+    }
+
+    /**
+     * Records one finished Tahun 3 quiz set. Sifir questions inside the
+     * set still feed the weakest-table stats; every question feeds its
+     * subject. Stars and streak work exactly like a sifir set.
+     */
+    @Synchronized
+    fun recordQuizSession(
+        ctx: Context,
+        pkg: String,
+        label: String,
+        results: List<Pair<QuizQuestion, Boolean>>,
+    ): LockStatsSummary {
+        val score = results.count { it.second }
+        val factors = HashMap<Int, Pair<Int, Int>>()
+        val subjects = HashMap<String, Pair<Int, Int>>()
+        for ((q, right) in results) {
+            val (sa, sc) = subjects[q.subject] ?: (0 to 0)
+            subjects[q.subject] = (sa + 1) to (sc + if (right) 1 else 0)
+            if (q.sifirA > 0 && q.sifirB > 0) {
+                for (factor in setOf(q.sifirA, q.sifirB)) {
+                    val (attempts, correct) = factors[factor] ?: (0 to 0)
+                    factors[factor] = (attempts + 1) to (correct + if (right) 1 else 0)
+                }
+            }
+        }
+        val now = System.currentTimeMillis()
+        val record = LockStatRecord(
+            now, pkg, label, score, false, factors, subjects, "Random",
+        )
+        val p = prefs(ctx)
+        val edit = p.edit()
+            .putString(STATS_RECORDS, recordsJson(listOf(record) + records(ctx)).toString())
+        if (score >= 8) {
             edit.putInt(STATS_TOTAL_STARS, p.getInt(STATS_TOTAL_STARS, 0) + score)
             if (score > p.getInt(STATS_BEST_SCORE, 0)) {
                 edit.putInt(STATS_BEST_SCORE, score)
@@ -406,7 +471,22 @@ fun LockStatsDialog(onDone: () -> Unit) {
             .filter { it.value.first >= STATS_MIN_TRIES }
             .map { Triple(it.key, it.value.first, it.value.second) }
             .sortedBy { it.third.toDouble() / it.second }
-            .take(4)
+            .take(2)
+    }
+    // Weakest Tahun 3 subjects from quiz-mode sessions.
+    val weakestSubjects = remember(tick) {
+        val totals = HashMap<String, Pair<Int, Int>>()
+        for (r in child) {
+            for ((name, pair) in r.subjects) {
+                val (attempts, correct) = totals[name] ?: (0 to 0)
+                totals[name] = (attempts + pair.first) to (correct + pair.second)
+            }
+        }
+        totals.entries
+            .filter { it.value.first >= 5 }
+            .map { Triple(it.key, it.value.first, it.value.second) }
+            .sortedBy { it.third.toDouble() / it.second }
+            .take(2)
     }
 
     Box(
@@ -500,15 +580,15 @@ fun LockStatsDialog(onDone: () -> Unit) {
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            "Accuracy by times table · shown after $STATS_MIN_TRIES tries",
+                            "Sifir paling lemah dan subjek paling lemah",
                             color = inkMuted(0.75f),
                             fontSize = 11.sp,
                         )
                         Spacer(Modifier.height(12.dp))
-                        if (weakest.isEmpty()) {
+                        if (weakest.isEmpty() && weakestSubjects.isEmpty()) {
                             Text(
-                                "Not enough tries yet. Tables appear here after " +
-                                    "$STATS_MIN_TRIES tries each.",
+                                "Belum cukup percubaan. Sifir muncul selepas " +
+                                    "$STATS_MIN_TRIES percubaan, subjek selepas 5.",
                                 color = inkMuted(0.8f),
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
@@ -526,6 +606,52 @@ fun LockStatsDialog(onDone: () -> Unit) {
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.width(44.dp),
+                                    )
+                                    Box(
+                                        Modifier.weight(1f).height(11.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(inkFg().copy(alpha = 0.14f)),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth(pct / 100f)
+                                                .height(11.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(
+                                                    if (pct < 70) Color(0xFFF2C14E)
+                                                    else inkAccent(ui.wp.accent),
+                                                ),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "$pct%",
+                                        color = inkFg(),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "$attempts tries",
+                                        color = inkMuted(0.7f),
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                            weakestSubjects.forEach { (name, attempts, correct) ->
+                                val pct = (correct * 100 + attempts / 2) / attempts
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        name,
+                                        color = inkFg(),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(104.dp),
                                     )
                                     Box(
                                         Modifier.weight(1f).height(11.dp)

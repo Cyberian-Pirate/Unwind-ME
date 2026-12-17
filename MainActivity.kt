@@ -94,6 +94,7 @@ private sealed class LockSettingsAction {
     object Restore : LockSettingsAction()
     object Statistics : LockSettingsAction()
     class Interval(val minutes: Int) : LockSettingsAction()
+    class QuestionMode(val mode: LockQuestionMode) : LockSettingsAction()
 }
 
 /** A favourite being moved along the Home row; [current] is shown live, [original] is the cancel target. */
@@ -595,6 +596,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             }
             is LockSettingsAction.Interval ->
                 updateSettings(settings.copy(lockIntervalMinutes = action.minutes))
+            is LockSettingsAction.QuestionMode ->
+                updateSettings(settings.copy(lockQuestionMode = action.mode))
         }
     }
 
@@ -890,6 +893,21 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                                 }
                             }
                         },
+                        onLockQuestionMode = { mode ->
+                            settingsFocusReturn = "lockQuestionMode"
+                            if (mode != settings.lockQuestionMode) {
+                                if (ParentPin.isSet(ctx)) {
+                                    requireParentPin(
+                                        LockSettingsAction.QuestionMode(mode),
+                                        "Parent PIN",
+                                    )
+                                } else {
+                                    updateSettings(
+                                        settings.copy(lockQuestionMode = mode),
+                                    )
+                                }
+                            }
+                        },
                         onForgotPin = {
                             settingsFocusReturn = "parentPin"
                             showForgotPin = true
@@ -1090,6 +1108,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     relock = false,
                     pinSet = pinSet,
                     appPkg = app.pkg,
+                    questionMode = settings.lockQuestionMode,
                     onPass = {
                         lockApp = null
                         LockSessions.start(

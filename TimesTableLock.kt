@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -598,6 +599,7 @@ fun TimesTableLockDialog(
     relock: Boolean,
     pinSet: Boolean,
     appPkg: String = "",
+    questionMode: LockQuestionMode = LockQuestionMode.Sifir,
     onPass: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -606,7 +608,17 @@ fun TimesTableLockDialog(
     val scope = rememberCoroutineScope()
     var mode by remember(appLabel, relock) { mutableStateOf(LockMode.Questions) }
     var attempt by remember(appLabel, relock) { mutableIntStateOf(0) }
+    val quiz = questionMode == LockQuestionMode.Random
     val questions = remember(appLabel, relock, attempt) { newTimesQuestions() }
+    val quizQuestions = remember(appLabel, relock, attempt) {
+        if (quiz) newQuizQuestions() else emptyList()
+    }
+    var selectedChoice by remember(appLabel, relock, attempt) {
+        mutableStateOf<Int?>(null)
+    }
+    val quizResults = remember(appLabel, relock, attempt) {
+        mutableListOf<Pair<QuizQuestion, Boolean>>()
+    }
     var index by remember(appLabel, relock, attempt) { mutableIntStateOf(0) }
     var correct by remember(appLabel, relock, attempt) { mutableIntStateOf(0) }
     var answer by remember(appLabel, relock, attempt) { mutableStateOf("") }
@@ -652,6 +664,39 @@ fun TimesTableLockDialog(
                 feedback = null
             }
         }
+    }
+
+    fun advanceQuiz() {
+        if (!quiz || mode != LockMode.Questions || feedback == null) return
+        if (index >= quizQuestions.lastIndex) {
+            stars = LockStats.recordQuizSession(
+                ctx, appPkg, appLabel, quizResults.toList(),
+            )
+            mode = if (correct >= 8) LockMode.Passed else LockMode.Failed
+        } else {
+            index++
+            selectedChoice = null
+            feedback = null
+        }
+    }
+
+    fun submitChoice(choice: Int) {
+        if (!quiz || mode != LockMode.Questions || feedback != null) return
+        val q = quizQuestions.getOrNull(index) ?: return
+        val right = choice == q.correctIndex
+        selectedChoice = choice
+        feedback = right
+        if (right) correct++
+        quizResults += q to right
+        if (right) {
+            // Correct answers show briefly, then move on by themselves.
+            scope.launch {
+                delay(1300)
+                advanceQuiz()
+            }
+        }
+        // Wrong answers wait for OK, so the child reads the correct
+        // answer instead of guessing what it was.
     }
 
     fun addDigit(d: Int) {
@@ -727,8 +772,13 @@ fun TimesTableLockDialog(
                         digit != null -> { addDigit(digit); true }
                         e.key == Key.Delete || e.key == Key.Backspace -> { deleteDigit(); true }
                         e.key == Key.Enter || e.key == Key.NumPadEnter -> {
-                            if (mode == LockMode.Questions) submitAnswer()
-                            if (mode == LockMode.Passed) finishPass()
+                            if (mode == LockMode.Passed) {
+                                finishPass()
+                            } else if (quiz) {
+                                if (feedback != null) advanceQuiz()
+                            } else if (mode == LockMode.Questions) {
+                                submitAnswer()
+                            }
                             true
                         }
                         else -> false
@@ -782,7 +832,7 @@ fun TimesTableLockDialog(
                 }
             }
         } else {
-            LockPanel(780.dp) {
+            LockPanel(if (quiz) 880.dp else 780.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
@@ -805,7 +855,9 @@ fun TimesTableLockDialog(
                         Text(
                             when {
                                 mode == LockMode.Passed -> "My stars"
-                                mode == LockMode.Failed -> "Good try!"
+                                mode == LockMode.Failed -> if (quiz) "Cuba lagi!" else "Good try!"
+                                quiz && relock -> "Masa untuk kuiz lagi"
+                                quiz -> "$appLabel dikunci"
                                 relock -> "Time for more times tables"
                                 else -> "$appLabel is locked"
                             },
@@ -820,8 +872,14 @@ fun TimesTableLockDialog(
                                 mode == LockMode.Passed ->
                                     "+${stars?.starsToday ?: correct} stars today · great job! " +
                                         "Opening $appLabel..."
+                                mode == LockMode.Failed && quiz ->
+                                    "Kamu dapat $correct daripada 10. Dapat 8 betul untuk buka $appLabel."
                                 mode == LockMode.Failed ->
                                     "You got $correct out of 10. Get 8 correct to open $appLabel."
+                                quiz && relock && intervalMinutes > 0 ->
+                                    "$intervalMinutes minit sudah tamat. Jawab 10 soalan baharu untuk $intervalMinutes minit lagi."
+                                quiz && relock -> "Jawab 10 soalan baharu untuk terus menonton."
+                                quiz -> "Jawab kuiz Tahun 3 untuk membukanya"
                                 relock && intervalMinutes > 0 ->
                                     "$intervalMinutes minutes is up. Answer 10 new questions for another $intervalMinutes minutes."
                                 relock -> "Answer 10 new questions to keep watching."
@@ -929,7 +987,7 @@ fun TimesTableLockDialog(
                             Spacer(Modifier.height(26.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 ActionCard(
-                                    "Try new questions",
+                                    if (quiz) "Cuba soalan baharu" else "Try new questions",
                                     Modifier.focusRequester(retryFocus),
                                     220.dp,
                                 ) { attempt++ }
@@ -939,6 +997,18 @@ fun TimesTableLockDialog(
                             }
                         }
                     }
+                } else if (quiz) {
+                    QuizQuestionBody(
+                        question = quizQuestions[index.coerceIn(0, quizQuestions.lastIndex)],
+                        index = index,
+                        correct = correct,
+                        selectedChoice = selectedChoice,
+                        feedback = feedback,
+                        pinSet = pinSet,
+                        onChoice = { submitChoice(it) },
+                        onAdvance = { advanceQuiz() },
+                        onParentPin = { mode = LockMode.Pin },
+                    )
                 } else {
                     Row {
                         Column(Modifier.weight(1f).padding(end = 28.dp)) {
@@ -1076,6 +1146,277 @@ fun TimesTableLockDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+
+/**
+ * One Tahun 3 quiz question: four choices, D-pad and OK. A wrong
+ * answer stays on screen with the correct answer marked until the
+ * child presses OK, so nobody is left guessing.
+ */
+@Composable
+private fun QuizQuestionBody(
+    question: QuizQuestion,
+    index: Int,
+    correct: Int,
+    selectedChoice: Int?,
+    feedback: Boolean?,
+    pinSet: Boolean,
+    onChoice: (Int) -> Unit,
+    onAdvance: () -> Unit,
+    onParentPin: () -> Unit,
+) {
+    val ui = LocalUi.current
+    val choiceFocus = remember { List(4) { FocusRequester() } }
+    val okFocus = remember { FocusRequester() }
+    val parentFocus = remember { FocusRequester() }
+    LaunchedEffect(index) {
+        delay(120)
+        runCatching { choiceFocus[0].requestFocus() }
+    }
+    LaunchedEffect(feedback) {
+        if (feedback == false) {
+            delay(120)
+            runCatching { okFocus.requestFocus() }
+        }
+    }
+    val promptArabic = question.prompt.hasArabicScript()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.clip(RoundedCornerShape(16.dp))
+                .background(inkAccent(ui.wp.accent).copy(alpha = 0.18f))
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text(
+                question.subject,
+                color = inkAccent(ui.wp.accent),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.width(16.dp))
+        Text(
+            "Soalan ${index + 1}/10",
+            color = inkMuted(0.85f),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(10) { i ->
+                Icon(
+                    if (i < correct) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    contentDescription = null,
+                    tint = if (i < correct) Color(0xFFF2C14E)
+                    else inkFg().copy(alpha = 0.45f),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    Text(
+        question.prompt,
+        color = inkFg(),
+        fontSize = if (promptArabic) 34.sp else 30.sp,
+        lineHeight = if (promptArabic) 46.sp else 38.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFamily = if (promptArabic) ArabicFontFamily else null,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(20.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (row in 0..1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (col in 0..1) {
+                    val i = row * 2 + col
+                    QuizChoiceCard(
+                        label = "${'A' + i}",
+                        text = question.choices[i],
+                        state = when {
+                            feedback == null -> QuizChoiceState.Idle
+                            i == question.correctIndex -> QuizChoiceState.Correct
+                            i == selectedChoice -> QuizChoiceState.Wrong
+                            else -> QuizChoiceState.Dimmed
+                        },
+                        modifier = Modifier.weight(1f)
+                            .focusRequester(choiceFocus[i])
+                            .dpad(
+                                left = if (col == 0) choiceFocus[i] else null,
+                                right = if (col == 1) choiceFocus[i] else null,
+                                up = if (row == 0) choiceFocus[i] else null,
+                                down = if (row == 1 && pinSet) parentFocus else null,
+                            ),
+                        onClick = { onChoice(i) },
+                    )
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                when (feedback) {
+                    true -> "Betul! Jawapan ialah ${question.choices[question.correctIndex]}."
+                    false -> "Tak apa, jawapan betul ialah " +
+                        "${question.choices[question.correctIndex]}."
+                    null -> "Pilih satu jawapan. Dapat 8 daripada 10 untuk lulus."
+                },
+                color = when (feedback) {
+                    true -> inkAccent(ui.wp.accent)
+                    false -> Color(0xFFFF8F7D)
+                    null -> inkFg()
+                },
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (feedback == false) {
+                Text(
+                    "Tekan OK untuk soalan seterusnya",
+                    color = inkMuted(0.75f),
+                    fontSize = 13.sp,
+                )
+            }
+        }
+        if (feedback == false) {
+            ActionCard("OK", Modifier.focusRequester(okFocus), 130.dp, onAdvance)
+            Spacer(Modifier.width(12.dp))
+        }
+        if (pinSet) {
+            var parentFocused by remember { mutableStateOf(false) }
+            Row(
+                Modifier
+                    .focusRequester(parentFocus)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        if (parentFocused) ui.wp.accent else inkFg().copy(alpha = 0.09f),
+                    )
+                    .border(1.dp, inkDivider(0.16f), RoundedCornerShape(22.dp))
+                    .onFocusChanged { parentFocused = it.isFocused }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onParentPin() }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = if (parentFocused) ui.wp.dark else inkFg().copy(alpha = 0.85f),
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    "Parent PIN",
+                    color = if (parentFocused) ui.wp.dark else inkFg(),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+private enum class QuizChoiceState { Idle, Correct, Wrong, Dimmed }
+
+@Composable
+private fun QuizChoiceCard(
+    label: String,
+    text: String,
+    state: QuizChoiceState,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val ui = LocalUi.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    val arabic = text.hasArabicScript()
+    val bg = when {
+        state == QuizChoiceState.Correct -> inkAccent(ui.wp.accent).copy(alpha = 0.30f)
+        state == QuizChoiceState.Wrong -> Color(0xFFFF8F7D).copy(alpha = 0.22f)
+        focused -> ui.wp.accent
+        else -> inkFg().copy(alpha = 0.08f)
+    }
+    val fg = when {
+        focused && state == QuizChoiceState.Idle -> ui.wp.dark
+        state == QuizChoiceState.Dimmed -> inkMuted(0.45f)
+        else -> inkFg()
+    }
+    Row(
+        modifier
+            .height(64.dp)
+            .clip(shape)
+            .background(bg, shape)
+            .border(
+                1.5.dp,
+                when (state) {
+                    QuizChoiceState.Correct -> inkAccent(ui.wp.accent)
+                    QuizChoiceState.Wrong -> Color(0xFFFF8F7D)
+                    else -> inkFg().copy(alpha = if (focused) 0.9f else 0.14f)
+                },
+                shape,
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(inkFg().copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text,
+                color = fg,
+                fontSize = if (arabic) 26.sp else 19.sp,
+                lineHeight = if (arabic) 34.sp else 24.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = if (arabic) ArabicFontFamily else null,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (state == QuizChoiceState.Correct || state == QuizChoiceState.Wrong) {
+                Text(
+                    if (state == QuizChoiceState.Correct) "Jawapan betul"
+                    else "Jawapan kamu",
+                    color = if (state == QuizChoiceState.Correct) {
+                        inkAccent(ui.wp.accent)
+                    } else {
+                        Color(0xFFFF8F7D)
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        if (state == QuizChoiceState.Correct || state == QuizChoiceState.Wrong) {
+            Icon(
+                if (state == QuizChoiceState.Correct) Icons.Rounded.Check
+                else Icons.Rounded.Close,
+                contentDescription = null,
+                tint = if (state == QuizChoiceState.Correct) {
+                    inkAccent(ui.wp.accent)
+                } else {
+                    Color(0xFFFF8F7D)
+                },
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
 }
@@ -1478,6 +1819,7 @@ class TimesTableLockActivity : ComponentActivity() {
                     relock = true,
                     pinSet = ParentPin.isSet(ctx),
                     appPkg = pkg,
+                    questionMode = settings.lockQuestionMode,
                     onPass = {
                         LockSessions.start(ctx, pkg, appLabel, settings.lockIntervalMinutes)
                         finish()

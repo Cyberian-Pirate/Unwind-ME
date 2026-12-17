@@ -98,6 +98,7 @@ private fun settingsJson(s: LauncherSettings): JSONObject {
         .put("lockEnabled", s.lockEnabled)
         .put("lockedApps", JSONArray(s.lockedApps.sorted()))
         .put("lockIntervalMinutes", s.lockIntervalMinutes)
+        .put("lockQuestionMode", s.lockQuestionMode.name)
         .put("greetings", greetings)
 }
 
@@ -247,6 +248,7 @@ private fun parseSettings(json: JSONObject): LauncherSettings {
         },
         lockIntervalMinutes = json.optInt("lockIntervalMinutes", d.lockIntervalMinutes)
             .takeIf { it in LOCK_INTERVAL_CHOICES } ?: d.lockIntervalMinutes,
+        lockQuestionMode = backupEnum(json.optString("lockQuestionMode"), d.lockQuestionMode),
     )
 }
 

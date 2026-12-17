@@ -852,6 +852,7 @@ fun SettingsScreen(
     onPickLockedApps: () -> Unit,
     onParentPin: () -> Unit,
     onLockInterval: (Int) -> Unit,
+    onLockQuestionMode: (LockQuestionMode) -> Unit,
     onForgotPin: () -> Unit,
     onLockStats: () -> Unit,
     onExportBackup: () -> Unit,
@@ -887,6 +888,7 @@ fun SettingsScreen(
     val lockedAppsFocus = remember { FocusRequester() }
     val parentPinFocus = remember { FocusRequester() }
     val lockIntervalFocus = remember { FocusRequester() }
+    val lockQuestionModeFocus = remember { FocusRequester() }
     val lockStatsFocus = remember { FocusRequester() }
     LaunchedEffect(focusKick) {
         delay(200)
@@ -898,6 +900,7 @@ fun SettingsScreen(
             focusReturn == "lockedApps" -> lockedAppsFocus
             focusReturn == "parentPin" -> parentPinFocus
             focusReturn == "lockInterval" -> lockIntervalFocus
+            focusReturn == "lockQuestionMode" -> lockQuestionModeFocus
             focusReturn == "lockStats" -> lockStatsFocus
             focusReturn?.startsWith("greeting:") == true -> {
                 val part = DayPart.values().firstOrNull { it.name == focusReturn.orEmpty().removePrefix("greeting:") }
@@ -1261,25 +1264,54 @@ fun SettingsScreen(
             )
         }
         Spacer(Modifier.height(14.dp))
+        Text("Jenis soalan", color = inkMuted(0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "10 soalan · lulus 8 betul · parent PIN diperlukan untuk tukar",
+            color = inkMuted(0.75f),
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            OptionCard(selected = false, w = 273.dp, h = 64.dp, modifier = toRail, onClick = {}) {
-                Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
-                    Text("Questions", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "10 questions · pass mark 8 correct",
-                        color = inkMuted(0.75f),
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-            OptionCard(selected = false, w = 273.dp, h = 64.dp, onClick = {}) {
-                Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
-                    Text("Times tables", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "2 to 12, random each time",
-                        color = inkMuted(0.75f),
-                        fontSize = 12.sp,
-                    )
+            LockQuestionMode.values().forEachIndexed { i, mode ->
+                OptionCard(
+                    selected = settings.lockQuestionMode == mode,
+                    w = 273.dp,
+                    h = 64.dp,
+                    modifier = if (i == 0) {
+                        Modifier.focusRequester(lockQuestionModeFocus).then(toRail)
+                    } else {
+                        Modifier
+                    },
+                    onClick = { onLockQuestionMode(mode) },
+                ) {
+                    Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                        Text(
+                            mode.label,
+                            color = inkFg(),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            if (mode == LockQuestionMode.Sifir) {
+                                "Sifir 2 hingga 12, random setiap kali"
+                            } else {
+                                "Sifir + 7 subjek Tahun 3, random"
+                            },
+                            color = inkMuted(0.75f),
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (settings.lockQuestionMode == mode) {
+                        Text(
+                            "✓",
+                            color = inkAccent(ui.wp.accent),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                                .padding(end = 16.dp),
+                        )
+                    }
                 }
             }
         }

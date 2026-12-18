@@ -58,7 +58,7 @@ fun loadApps(ctx: Context): List<AppEntry> {
                 .addCategory(cat)
                 .setClassName(pkg, ri.activityInfo.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val key = "$pkg/${ri.activityInfo.name}@$maskPx"
+            val key = "$pkg/${ri.activityInfo.name}@$maskPx-g2" // g2: glyph extraction changed, drop older cached masks
             val built = builtFor(key, { loadBestIcon(ctx, ri) }, maskPx)
             out[pkg] = AppEntry(
                 pkg, ri.loadLabel(pm).toString(), launch, built.icon, built.mask, built.bg,
@@ -256,7 +256,10 @@ private fun buildIcon(d: Drawable, maskPx: Int): Built {
     if (Build.VERSION.SDK_INT >= 26 && d is AdaptiveIconDrawable) {
         layered = adaptiveGlyph(d)
     }
-    val glyph = layered ?: extractGlyph(full, 0)
+    var glyph = layered ?: extractGlyph(full, 0)
+    if (glyph.mask == null && Build.VERSION.SDK_INT >= 26 && d is AdaptiveIconDrawable) {
+        adaptiveRelaxedGlyph(d)?.let { glyph = it }
+    }
     val mask = glyph.mask?.let { fitDown(it, maskPx).asImageBitmap() }
     return Built(full.asImageBitmap(), mask, glyph.bg, isFullBleed(full))
 }
@@ -374,6 +377,122 @@ private fun adaptiveGlyph(d: AdaptiveIconDrawable): Glyph? {
     return Glyph(buildMask(ink, size, size, s), Color.Transparent)
 }
 
+
+/** Looser bounds for the fallback passes only; the first-choice paths keep their stricter checks. */
+private fun isCleanRelaxed(s: Stats): Boolean =
+    s.coverage in 0.008f..0.65f && s.fill <= 0.90f && s.bw >= 6 && s.bh >= 6
+
+private fun maskIfRelaxed(ink: FloatArray, w: Int, h: Int): Bitmap? {
+    val s = inkStats(ink, w, h) ?: return null
+    return if (isCleanRelaxed(s)) buildMask(ink, w, h, s) else null
+}
+
+/**
+ * Ink from contrast against the icon's dominant color. Covers a dark logo on a light
+ * tile and a light logo inside a dark tile the foreground layer carries itself, both
+ * of which the alpha-only and border-color passes can miss.
+ */
+private fun contrastMask(px: IntArray, w: Int, h: Int): Bitmap? {
+    val bins = HashMap<Int, Int>()
+    var opaque = 0
+    for (p in px) {
+        if ((p ushr 24) < 128) continue
+        opaque++
+        val key = (((p shr 16) and 255) shr 4 shl 8) or (((p shr 8) and 255) shr 4 shl 4) or ((p and 255) shr 4)
+        bins[key] = (bins[key] ?: 0) + 1
+    }
+    if (opaque == 0) return null
+    val top = bins.maxByOrNull { it.value } ?: return null
+    // No dominant color means a photo or busy gradient; contrast ink would be noise.
+    if (top.value < opaque / 4) return null
+    val dom = (0xFF shl 24) or (((top.key shr 8) and 15) * 17 shl 16) or
+        (((top.key shr 4) and 15) * 17 shl 8) or ((top.key and 15) * 17)
+    val ink = FloatArray(w * h)
+    for (i in ink.indices) {
+        val p = px[i]
+        ink[i] = smooth(0.12f, 0.35f, dist(p, dom)) * ((p ushr 24) / 255f)
+    }
+    return maskIfRelaxed(ink, w, h)
+}
+
+/**
+ * A logo cut out of a solid shape: transparent pixels fully enclosed by opaque ones.
+ * Exterior transparency is flood-filled from the edges so only real holes remain.
+ * The size floor keeps letter counters (the middle of an R) from passing as a logo.
+ */
+private fun holeMask(px: IntArray, w: Int, h: Int): Bitmap? {
+    val solid = BooleanArray(w * h) { (px[it] ushr 24) > 90 }
+    val exterior = BooleanArray(w * h)
+    val stack = IntArray(w * h)
+    var sp = 0
+    fun push(i: Int) {
+        if (!solid[i] && !exterior[i]) { exterior[i] = true; stack[sp++] = i }
+    }
+    for (x in 0 until w) { push(x); push((h - 1) * w + x) }
+    for (y in 0 until h) { push(y * w); push(y * w + w - 1) }
+    while (sp > 0) {
+        val i = stack[--sp]
+        val x = i % w
+        val y = i / w
+        if (x > 0) push(i - 1)
+        if (x < w - 1) push(i + 1)
+        if (y > 0) push(i - w)
+        if (y < h - 1) push(i + w)
+    }
+    val ink = FloatArray(w * h)
+    for (i in ink.indices) if (!solid[i] && !exterior[i]) ink[i] = 1f
+    val s = inkStats(ink, w, h) ?: return null
+    if (s.bw < w / 8 || s.bh < h / 8) return null
+    return if (isCleanRelaxed(s)) buildMask(ink, w, h, s) else null
+}
+
+/** Alpha shape with looser bounds, for bold letter logos the strict fill cap rejects. */
+private fun alphaMaskRelaxed(px: IntArray, w: Int, h: Int): Bitmap? {
+    val ink = FloatArray(w * h)
+    for (i in ink.indices) ink[i] = (px[i] ushr 24) / 255f
+    val s = inkStats(ink, w, h) ?: return null
+    val ok = s.coverage in 0.008f..0.70f && s.fill <= 0.88f && s.bw >= 6 && s.bh >= 6
+    return if (ok) buildMask(ink, w, h, s) else null
+}
+
+/** Dark-on-light and light-on-dark ink against the median luminance, lower threshold than the main pass. */
+private fun luminanceMask(px: IntArray, w: Int, h: Int): Bitmap? {
+    val lums = ArrayList<Float>()
+    for (p in px) if ((p ushr 24) > 128) lums.add(lum(p))
+    if (lums.isEmpty()) return null
+    lums.sort()
+    val med = lums[lums.size / 2]
+    for (darkLogo in listOf(true, false)) {
+        val ink = FloatArray(w * h)
+        for (i in ink.indices) {
+            val p = px[i]
+            val d = if (darkLogo) med - lum(p) else lum(p) - med
+            ink[i] = smooth(0.06f, 0.22f, d) * ((p ushr 24) / 255f)
+        }
+        maskIfRelaxed(ink, w, h)?.let { return it }
+    }
+    return null
+}
+
+/**
+ * Last resort for adaptive icons whose foreground is its own tile or a bold solid
+ * logo. Runs only after the normal layered and color passes have both failed.
+ */
+@RequiresApi(26)
+private fun adaptiveRelaxedGlyph(d: AdaptiveIconDrawable): Glyph? {
+    val mono: Drawable? = if (Build.VERSION.SDK_INT >= 33) d.monochrome else null
+    val layer: Drawable = mono ?: d.foreground ?: return null
+    val size = WORK * 3 / 2
+    val bmp = layer.toBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val px = IntArray(size * size)
+    bmp.getPixels(px, 0, size, 0, 0, size, size)
+    val mask = contrastMask(px, size, size)
+        ?: holeMask(px, size, size)
+        ?: alphaMaskRelaxed(px, size, size)
+        ?: return null
+    return Glyph(mask, Color.Transparent)
+}
+
 /**
  * Separates the logo from the icon's background by color, for icons that aren't layered.
  * Handles solid tiles, gradients with a light logo, transparent icons, and a logo sitting on a
@@ -428,15 +547,30 @@ private fun extractGlyph(bmp: Bitmap, depth: Int): Glyph {
             }
         }
     }
-    val s = inkStats(ink, w, h) ?: return Glyph(null, bgColor)
-    if (isClean(s, 0.93f)) return Glyph(buildMask(ink, w, h, s), bgColor)
+    val s = inkStats(ink, w, h)
+    if (s != null && isClean(s, 0.93f)) return Glyph(buildMask(ink, w, h, s), bgColor)
 
     // The "logo" is a big solid tile covering most of the icon (e.g. a white square with the real
     // logo inside it). Look inside the tile once.
-    if (depth == 0 && s.fill > 0.93f && s.areaFrac in 0.35f..0.99f && s.bw > 24 && s.bh > 24) {
+    if (s != null && depth == 0 && s.fill > 0.93f && s.areaFrac in 0.35f..0.99f && s.bw > 24 && s.bh > 24) {
         val inner = Bitmap.createBitmap(bmp, s.minX, s.minY, s.bw, s.bh)
         val g = extractGlyph(inner, depth + 1)
         if (g.mask != null) return Glyph(g.mask, bgColor)
     }
+
+    // Fallback passes for icons the strict checks reject: a smaller solid tile with the
+    // logo inside it, a dark logo on light (or the reverse), a cut-out logo, or a bold
+    // solid letter. Without these the tile fell back to a dark chip that clashed with
+    // the white glyphs around it.
+    if (s != null && depth == 0 && s.fill > 0.80f && s.areaFrac in 0.12f..0.99f && s.bw > 24 && s.bh > 24) {
+        val inner = Bitmap.createBitmap(bmp, s.minX, s.minY, s.bw, s.bh)
+        val g = extractGlyph(inner, depth + 1)
+        if (g.mask != null) return Glyph(g.mask, bgColor)
+    }
+    val relaxed = contrastMask(px, w, h)
+        ?: luminanceMask(px, w, h)
+        ?: holeMask(px, w, h)
+        ?: alphaMaskRelaxed(px, w, h)
+    if (relaxed != null) return Glyph(relaxed, bgColor)
     return Glyph(null, bgColor)
 }

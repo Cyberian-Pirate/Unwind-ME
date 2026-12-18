@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -340,19 +339,9 @@ private fun Modifier.dashedRing(shape: Shape, color: Color): Modifier = this.dra
     )
 }
 
-/** Maps dark pixels to [dark] and bright pixels to [light]: a two-tone version of any picture. */
-private fun duotone(light: Color, dark: Color): ColorFilter {
-    val lw = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
-    fun row(l: Float, d: Float) =
-        floatArrayOf((l - d) * lw[0], (l - d) * lw[1], (l - d) * lw[2], 0f, d * 255f)
-    val values = row(light.red, dark.red) + row(light.green, dark.green) + row(light.blue, dark.blue) +
-        floatArrayOf(0f, 0f, 0f, 1f, 0f)
-    return ColorFilter.colorMatrix(ColorMatrix(values))
-}
-
 /**
  * The app's glyph. Themed: a clean single-color logo in the wallpaper's accent. If a logo can't be
- * isolated, the icon is shown as a small two-tone chip so every app still matches the theme.
+ * isolated, the app's first letter stands in so every tile still matches the theme.
  *
  * The full-color icon fills the whole tile, clipped to the tile shape, when
  * the artwork reaches its frame (see AppEntry.fullBleed). Icons that would
@@ -409,15 +398,14 @@ fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false, fullBleedO
             filterQuality = FilterQuality.High,
         )
         else -> {
-            val glyphAccent = inkAccent(ui.wp.accent)
-            val filter = remember(glyphAccent, ui.wp.dark) { duotone(glyphAccent, ui.wp.dark) }
-            Image(
-                app.icon,
-                contentDescription = null,
-                modifier = Modifier.size(d * 0.58f).clip(RoundedCornerShape(percent = 22)),
-                contentScale = ContentScale.Fit,
-                colorFilter = filter,
-                filterQuality = FilterQuality.High,
+            // No glyph could be isolated even by the fallback passes. A clean
+            // first letter matches the white glyphs around it; the old dark
+            // two-tone chip stood out against them, worst on bright wallpapers.
+            Text(
+                app.label.trim().firstOrNull()?.uppercase() ?: "?",
+                color = inkAccent(ui.wp.accent),
+                fontSize = (d.value * 0.36f).sp,
+                fontWeight = FontWeight.Bold,
             )
         }
     }

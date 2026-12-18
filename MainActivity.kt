@@ -452,6 +452,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
 
     fun openMenu(app: AppEntry, anchor: TileAnchor, fromHome: Boolean, homeIndex: Int = 0) {
         if (fromHome) homeFocusIndex = homeIndex
+        // The menu opens while OK is still held from the long press.
+        // Swallow the rest of that press at the root, or its release
+        // lands as a click on the first focused item (Move) before
+        // the user has read the menu.
+        swallowOk = true
         menu = MenuState(app, anchor, fromHome)
     }
 
@@ -500,6 +505,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         }
         if (isFav) {
             items += MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from Home") {
+                swallowOk = true
                 confirmRemoveHome = app
             }
         } else {
@@ -513,6 +519,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             openAppInfo(ctx, app.pkg)
         }
         items += MenuItem(Icons.Rounded.Delete, "Uninstall", danger = true) {
+            swallowOk = true
             confirmUninstall = app
         }
         return items
@@ -770,8 +777,17 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 when {
                     swallowOk && ok -> {
-                        if (e.type == KeyEventType.KeyUp) swallowOk = false
-                        true
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                            // A fresh press, not the held one being
+                            // swallowed (its release was already seen or
+                            // missed). Let it through so the first real
+                            // OK in a menu or dialog always works.
+                            swallowOk = false
+                            false
+                        } else {
+                            if (e.type == KeyEventType.KeyUp) swallowOk = false
+                            true
+                        }
                     }
                     reorder != null -> when {
                         e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown -> {
@@ -841,7 +857,9 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             onOpenFolder = { openFolder = it },
                             lockedApps = if (settings.lockEnabled) settings.lockedApps else emptySet(),
                             onLaunch = { requestLaunch(it) },
-                            onMove = { moveApp = it },
+                            // Same held-OK swallow as the long-press menu:
+                            // the release must not pick the first folder.
+                            onMove = { swallowOk = true; moveApp = it },
                         )
                     } else {
                         AppGrid(

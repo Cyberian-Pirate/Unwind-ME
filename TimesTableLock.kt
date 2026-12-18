@@ -149,6 +149,13 @@ object ParentPin {
 
 enum class LockSessionState { Active, Paused, Expired }
 
+/**
+ * Questions sessions re-lock when the interval ends. ParentPin sessions
+ * are a true bypass: no warning, no re-lock, and they end as soon as
+ * Unwind comes to the front again (Home or another app from Home).
+ */
+enum class LockSessionKind { Questions, ParentPin }
+
 data class LockSession(
     val pkg: String,
     val label: String,
@@ -158,6 +165,7 @@ data class LockSession(
     val state: LockSessionState,
     val dateKey: String,
     val bootCount: Int,
+    val kind: LockSessionKind = LockSessionKind.Questions,
 )
 
 /**
@@ -200,6 +208,9 @@ object LockSessions {
                     }.getOrDefault(LockSessionState.Expired),
                     dateKey = o.optString("date", ""),
                     bootCount = o.optInt("boot", -1),
+                    kind = runCatching {
+                        LockSessionKind.valueOf(o.optString("kind", "Questions"))
+                    }.getOrDefault(LockSessionKind.Questions),
                 )
             }
         } catch (e: Exception) {
@@ -221,7 +232,8 @@ object LockSessions {
                     .put("deadline", s.deadlineElapsed)
                     .put("state", s.state.name)
                     .put("date", s.dateKey)
-                    .put("boot", s.bootCount),
+                    .put("boot", s.bootCount)
+                    .put("kind", s.kind.name),
             )
         }
         prefs(ctx).edit().putString(SESSIONS_JSON, arr.toString()).apply()
@@ -286,34 +298,60 @@ object LockSessions {
     /** True when a paused session still has time left today. */
     fun hasTimeLeft(ctx: Context, pkg: String): Boolean {
         val s = get(ctx, pkg) ?: return false
-        return s.state == LockSessionState.Paused && s.remainingMs > 0L
+        return s.kind == LockSessionKind.Questions &&
+            s.state == LockSessionState.Paused && s.remainingMs > 0L
     }
 
-    fun start(ctx: Context, pkg: String, label: String, intervalMinutes: Int) {
-        if (intervalMinutes <= 0) {
+    fun start(
+        ctx: Context,
+        pkg: String,
+        label: String,
+        intervalMinutes: Int,
+        parentBypass: Boolean = false,
+    ) {
+        if (intervalMinutes <= 0 && !parentBypass) {
             clear(ctx, pkg)
             return
         }
         val now = SystemClock.elapsedRealtime()
+        // A parent PIN session runs until Unwind returns to the front,
+        // capped at midnight so it never carries overnight. No warning
+        // or expiry callback is scheduled for it.
+        val spanMs = if (parentBypass) {
+            millisUntilMidnight()
+        } else {
+            intervalMinutes * 60_000L
+        }
         val sessions = validated(ctx).toMutableMap()
         sessions[pkg] = LockSession(
             pkg = pkg,
             label = label,
             intervalMinutes = intervalMinutes,
-            remainingMs = intervalMinutes * 60_000L,
-            deadlineElapsed = now + intervalMinutes * 60_000L,
+            remainingMs = spanMs,
+            deadlineElapsed = now + spanMs,
             state = LockSessionState.Active,
             dateKey = todayKey(),
             bootCount = bootCount(ctx),
+            kind = if (parentBypass) {
+                LockSessionKind.ParentPin
+            } else {
+                LockSessionKind.Questions
+            },
         )
         save(ctx, sessions)
-        notifyService(ctx, ACTION_LOCK_SCHEDULE, pkg)
+        notifyService(
+            ctx,
+            if (parentBypass) ACTION_LOCK_CLEAR else ACTION_LOCK_SCHEDULE,
+            pkg,
+        )
     }
 
     fun resume(ctx: Context, pkg: String): Boolean {
         val sessions = validated(ctx).toMutableMap()
         val s = sessions[pkg] ?: return false
-        if (s.state != LockSessionState.Paused || s.remainingMs <= 0L) return false
+        if (s.kind != LockSessionKind.Questions ||
+            s.state != LockSessionState.Paused || s.remainingMs <= 0L
+        ) return false
         sessions[pkg] = s.copy(
             deadlineElapsed = SystemClock.elapsedRealtime() + s.remainingMs,
             state = LockSessionState.Active,
@@ -330,6 +368,13 @@ object LockSessions {
         val now = SystemClock.elapsedRealtime()
         var changed = false
         for ((pkg, s) in sessions.toMap()) {
+            if (s.kind == LockSessionKind.ParentPin) {
+                // Unwind is in front: the parent bypass is over, so the
+                // next open of a locked app asks again.
+                sessions.remove(pkg)
+                changed = true
+                continue
+            }
             if (s.state != LockSessionState.Active) continue
             val left = s.deadlineElapsed - now
             sessions[pkg] = if (left <= 0L) {
@@ -497,10 +542,10 @@ private fun NumberPad(
     onDelete: () -> Unit,
     onOk: () -> Unit,
     downTarget: FocusRequester? = null,
+    centreFocus: FocusRequester? = null,
 ) {
     val reqs = remember { List(12) { FocusRequester() } }
     LaunchedEffect(Unit) {
-        delay(150)
         runCatching { reqs[4].requestFocus() }
     }
     val labels = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "OK")
@@ -511,7 +556,15 @@ private fun NumberPad(
                     val i = row * 3 + col
                     PadButton(
                         labels[i],
-                        Modifier.focusRequester(reqs[i]).dpad(
+                        Modifier.focusRequester(reqs[i])
+                            .then(
+                                if (i == 4 && centreFocus != null) {
+                                    Modifier.focusRequester(centreFocus)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .dpad(
                             left = if (col == 0) reqs[i] else null,
                             right = if (col == 2) reqs[i] else null,
                             up = if (row == 0) reqs[i] else null,
@@ -600,7 +653,8 @@ fun TimesTableLockDialog(
     pinSet: Boolean,
     appPkg: String = "",
     questionMode: LockQuestionMode = LockQuestionMode.Sifir,
-    onPass: () -> Unit,
+    // True when the parent PIN opened the app, false for a passed set.
+    onPass: (Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -634,6 +688,9 @@ fun TimesTableLockDialog(
     var finished by remember(appLabel, relock) { mutableStateOf(false) }
     val parentFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
+    val failedParentFocus = remember { FocusRequester() }
+    val passedFocus = remember { FocusRequester() }
+    val padFocus = remember { FocusRequester() }
     val question = questions[index.coerceIn(0, questions.lastIndex)]
 
     // A failed set starts again with fresh questions.
@@ -641,10 +698,10 @@ fun TimesTableLockDialog(
         if (attempt > 0) mode = LockMode.Questions
     }
 
-    fun finishPass() {
+    fun finishPass(parentBypass: Boolean = false) {
         if (finished) return
         finished = true
-        onPass()
+        onPass(parentBypass)
     }
 
     fun submitAnswer() {
@@ -729,7 +786,7 @@ fun TimesTableLockDialog(
             if (ParentPin.verify(ctx, pinEntry)) {
                 pinEntry = ""
                 LockStats.recordBypass(ctx, appPkg, appLabel)
-                finishPass()
+                finishPass(parentBypass = true)
             } else {
                 pinError = true
                 delay(800)
@@ -740,11 +797,11 @@ fun TimesTableLockDialog(
     }
     LaunchedEffect(mode) {
         if (mode == LockMode.Passed) {
+            runCatching { passedFocus.requestFocus() }
             // Long enough to read My stars; OK skips straight through.
             delay(3600)
             finishPass()
         } else if (mode == LockMode.Failed) {
-            delay(150)
             runCatching { retryFocus.requestFocus() }
         }
     }
@@ -900,7 +957,16 @@ fun TimesTableLockDialog(
                     // scores and no parent bypasses are shown here.
                     val s = stars
                     Column(
-                        Modifier.fillMaxWidth(),
+                        Modifier.fillMaxWidth()
+                            .focusRequester(passedFocus)
+                            .dpad(
+                                left = passedFocus, right = passedFocus,
+                                up = passedFocus, down = passedFocus,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { finishPass() },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
@@ -988,11 +1054,24 @@ fun TimesTableLockDialog(
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 ActionCard(
                                     if (quiz) "Cuba soalan baharu" else "Try new questions",
-                                    Modifier.focusRequester(retryFocus),
+                                    Modifier.focusRequester(retryFocus).dpad(
+                                        left = retryFocus,
+                                        right = if (pinSet) failedParentFocus else retryFocus,
+                                        up = retryFocus, down = retryFocus,
+                                    ),
                                     220.dp,
                                 ) { attempt++ }
                                 if (pinSet) {
-                                    ActionCard("Parent PIN", Modifier, 180.dp) { mode = LockMode.Pin }
+                                    ActionCard(
+                                        "Parent PIN",
+                                        Modifier.focusRequester(failedParentFocus).dpad(
+                                            left = retryFocus,
+                                            right = failedParentFocus,
+                                            up = failedParentFocus,
+                                            down = failedParentFocus,
+                                        ),
+                                        180.dp,
+                                    ) { mode = LockMode.Pin }
                                 }
                             }
                         }
@@ -1094,6 +1173,10 @@ fun TimesTableLockDialog(
                                 Row(
                                     Modifier
                                         .focusRequester(parentFocus)
+                                        .dpad(
+                                            left = parentFocus, right = parentFocus,
+                                            up = padFocus, down = parentFocus,
+                                        )
                                         .clip(RoundedCornerShape(22.dp))
                                         .background(
                                             if (parentFocused) ui.wp.accent else inkFg().copy(alpha = 0.09f),
@@ -1135,6 +1218,7 @@ fun TimesTableLockDialog(
                                 onDelete = { deleteDigit() },
                                 onOk = { submitAnswer() },
                                 downTarget = if (pinSet) parentFocus else null,
+                                centreFocus = padFocus,
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(
@@ -1173,12 +1257,10 @@ private fun QuizQuestionBody(
     val okFocus = remember { FocusRequester() }
     val parentFocus = remember { FocusRequester() }
     LaunchedEffect(index) {
-        delay(120)
         runCatching { choiceFocus[0].requestFocus() }
     }
     LaunchedEffect(feedback) {
         if (feedback == false) {
-            delay(120)
             runCatching { okFocus.requestFocus() }
         }
     }
@@ -1248,7 +1330,11 @@ private fun QuizQuestionBody(
                                 left = if (col == 0) choiceFocus[i] else null,
                                 right = if (col == 1) choiceFocus[i] else null,
                                 up = if (row == 0) choiceFocus[i] else null,
-                                down = if (row == 1 && pinSet) parentFocus else null,
+                                down = when {
+                                    row == 0 -> null
+                                    pinSet -> parentFocus
+                                    else -> choiceFocus[i]
+                                },
                             ),
                         onClick = { onChoice(i) },
                     )
@@ -1285,7 +1371,16 @@ private fun QuizQuestionBody(
             }
         }
         if (feedback == false) {
-            ActionCard("OK", Modifier.focusRequester(okFocus), 130.dp, onAdvance)
+            ActionCard(
+                "OK",
+                Modifier.focusRequester(okFocus).dpad(
+                    left = okFocus,
+                    right = if (pinSet) parentFocus else okFocus,
+                    up = okFocus, down = okFocus,
+                ),
+                130.dp,
+                onAdvance,
+            )
             Spacer(Modifier.width(12.dp))
         }
         if (pinSet) {
@@ -1293,6 +1388,11 @@ private fun QuizQuestionBody(
             Row(
                 Modifier
                     .focusRequester(parentFocus)
+                    .dpad(
+                        left = if (feedback == false) okFocus else parentFocus,
+                        right = parentFocus,
+                        up = choiceFocus[2], down = parentFocus,
+                    )
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         if (parentFocused) ui.wp.accent else inkFg().copy(alpha = 0.09f),
@@ -1820,8 +1920,11 @@ class TimesTableLockActivity : ComponentActivity() {
                     pinSet = ParentPin.isSet(ctx),
                     appPkg = pkg,
                     questionMode = settings.lockQuestionMode,
-                    onPass = {
-                        LockSessions.start(ctx, pkg, appLabel, settings.lockIntervalMinutes)
+                    onPass = { parentBypass ->
+                        LockSessions.start(
+                            ctx, pkg, appLabel, settings.lockIntervalMinutes,
+                            parentBypass = parentBypass,
+                        )
                         finish()
                     },
                     onCancel = {

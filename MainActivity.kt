@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -796,7 +797,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     canFocus = popup == Popup.None && !showIntro && moveApp == null &&
                         pendingRestore == null && menu == null && confirmUninstall == null &&
                         !lockOverlayOpen
-                },
+                }.focusGroup(),
             ) {
                 WallpaperLayer(wall, night, nightDim)
                 // Soft scrims keep text readable on any wallpaper (stronger on bright pictures)
@@ -1109,10 +1110,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     pinSet = pinSet,
                     appPkg = app.pkg,
                     questionMode = settings.lockQuestionMode,
-                    onPass = {
+                    onPass = { parentBypass ->
                         lockApp = null
                         LockSessions.start(
                             ctx, app.pkg, app.label, settings.lockIntervalMinutes,
+                            parentBypass = parentBypass,
                         )
                         launchApp(ctx, app)
                     },

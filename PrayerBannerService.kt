@@ -108,7 +108,9 @@ class PrayerBannerService : Service() {
         // If this process was restarted mid-session, pick the timers
         // back up from their persisted deadlines.
         for (session in LockSessions.validated(this).values) {
-            if (session.state == LockSessionState.Active) scheduleLock(session)
+            if (session.state == LockSessionState.Active &&
+                session.kind == LockSessionKind.Questions
+            ) scheduleLock(session)
         }
     }
 
@@ -117,7 +119,9 @@ class PrayerBannerService : Service() {
             ACTION_LOCK_SCHEDULE -> {
                 val pkg = intent.getStringExtra(EXTRA_LOCK_PKG)
                 val session = pkg?.let { LockSessions.get(this, it) }
-                if (session != null && session.state == LockSessionState.Active) {
+                if (session != null && session.state == LockSessionState.Active &&
+                    session.kind == LockSessionKind.Questions
+                ) {
                     scheduleLock(session)
                 }
             }
@@ -345,6 +349,8 @@ class PrayerBannerService : Service() {
 
     private fun scheduleLock(session: LockSession) {
         cancelLockCallbacks(session.pkg)
+        // Parent PIN sessions are a true bypass: never warn or re-lock.
+        if (session.kind == LockSessionKind.ParentPin) return
         val remaining = session.deadlineElapsed - android.os.SystemClock.elapsedRealtime()
         if (remaining <= 0L) {
             expireLock(session.pkg, session.label, midnight = false)
@@ -378,7 +384,10 @@ class PrayerBannerService : Service() {
 
     private fun showLockWarning(pkg: String) {
         val session = LockSessions.get(this, pkg) ?: return
-        if (session.state != LockSessionState.Active || !lockStillApplies(pkg)) return
+        if (session.state != LockSessionState.Active ||
+            session.kind == LockSessionKind.ParentPin ||
+            !lockStillApplies(pkg)
+        ) return
         if (!Settings.canDrawOverlays(this) || warningView != null) return
         try {
             val settings = loadSettings(this)
@@ -447,7 +456,9 @@ class PrayerBannerService : Service() {
         // would never launch over the foreground app.
         val session = LockSessions.getRaw(this, pkg)
         if (session != null) {
-            if (session.state != LockSessionState.Active) return
+            if (session.state != LockSessionState.Active ||
+                session.kind == LockSessionKind.ParentPin
+            ) return
             val remaining = session.deadlineElapsed - android.os.SystemClock.elapsedRealtime()
             if (!midnight && remaining > 1_000L) {
                 // Stale callback from an earlier schedule; the live

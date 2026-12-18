@@ -389,12 +389,16 @@ fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false, fullBleedO
                 filterQuality = FilterQuality.High,
             )
         }
+        // Tint with the wallpaper accent directly, never the Liquid adaptive
+        // ink: that flips to dark per tile on bright wallpapers, which left
+        // some glyphs black beside white ones. The accent is always a
+        // near-white tint (value 0.97), so every glyph matches.
         mask != null -> Image(
             mask,
             contentDescription = null,
             modifier = Modifier.size(d * 0.58f),
             contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(inkAccent(ui.wp.accent)),
+            colorFilter = ColorFilter.tint(ui.wp.accent),
             filterQuality = FilterQuality.High,
         )
         else -> {
@@ -403,7 +407,7 @@ fun BoxScope.AppGlyph(app: AppEntry, d: Dp, focused: Boolean = false, fullBleedO
             // two-tone chip stood out against them, worst on bright wallpapers.
             Text(
                 app.label.trim().firstOrNull()?.uppercase() ?: "?",
-                color = inkAccent(ui.wp.accent),
+                color = ui.wp.accent,
                 fontSize = (d.value * 0.36f).sp,
                 fontWeight = FontWeight.Bold,
             )

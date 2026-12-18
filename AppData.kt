@@ -58,7 +58,7 @@ fun loadApps(ctx: Context): List<AppEntry> {
                 .addCategory(cat)
                 .setClassName(pkg, ri.activityInfo.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val key = "$pkg/${ri.activityInfo.name}@$maskPx-g3" // g3: frame masks rejected, drop vc146 masks, drop older cached masks
+            val key = "$pkg/${ri.activityInfo.name}@$maskPx-g2" // g2: glyph extraction changed, drop older cached masks
             val built = builtFor(key, { loadBestIcon(ctx, ri) }, maskPx)
             out[pkg] = AppEntry(
                 pkg, ri.loadLabel(pm).toString(), launch, built.icon, built.mask, built.bg,
@@ -339,40 +339,6 @@ private fun inkStats(ink: FloatArray, w: Int, h: Int): Stats? {
 private fun isClean(s: Stats, maxFill: Float): Boolean =
     s.coverage in 0.012f..0.55f && s.fill <= maxFill && s.bw >= 6 && s.bh >= 6
 
-/**
- * A solid tile with the logo cut out of it (dark square, light S): ink fills the
- * whole bounding-box perimeter and edge band. That mask is the background, not
- * the logo, so it must not pass as a glyph. Bold letters touch their box edges
- * too but never the full perimeter, and near-solid frame logos (YouTube's
- * rounded rectangle, fill above 0.82) are genuine glyphs and stay.
- */
-private fun isFrameMask(ink: FloatArray, w: Int, s: Stats): Boolean {
-    if (s.fill !in 0.45f..0.82f) return false
-    var perTotal = 0
-    var perInk = 0
-    for (x in s.minX..s.maxX) {
-        perTotal += 2
-        if (ink[s.minY * w + x] > 0.35f) perInk++
-        if (ink[s.maxY * w + x] > 0.35f) perInk++
-    }
-    for (y in s.minY..s.maxY) {
-        perTotal += 2
-        if (ink[y * w + s.minX] > 0.35f) perInk++
-        if (ink[y * w + s.maxX] > 0.35f) perInk++
-    }
-    if (perInk.toFloat() / perTotal < 0.95f) return false
-    val band = max(2, min(s.bw, s.bh) * 8 / 100)
-    var bandTotal = 0
-    var bandInk = 0
-    for (y in s.minY..s.maxY) for (x in s.minX..s.maxX) {
-        if (x < s.minX + band || x > s.maxX - band || y < s.minY + band || y > s.maxY - band) {
-            bandTotal++
-            if (ink[y * w + x] > 0.35f) bandInk++
-        }
-    }
-    return bandTotal > 0 && bandInk.toFloat() / bandTotal >= 0.85f
-}
-
 private fun buildMask(ink: FloatArray, w: Int, h: Int, s: Stats): Bitmap {
     val pad = max(2, w / 64)
     val x0 = max(0, s.minX - pad)
@@ -407,7 +373,7 @@ private fun adaptiveGlyph(d: AdaptiveIconDrawable): Glyph? {
     for (i in ink.indices) ink[i] = (px[i] ushr 24) / 255f
     val s = inkStats(ink, size, size) ?: return null
     // a solid blob means the foreground has its own tile; let the color-based method handle those
-    if (!isClean(s, 0.72f) || isFrameMask(ink, size, s)) return null
+    if (!isClean(s, 0.72f)) return null
     return Glyph(buildMask(ink, size, size, s), Color.Transparent)
 }
 
@@ -418,7 +384,7 @@ private fun isCleanRelaxed(s: Stats): Boolean =
 
 private fun maskIfRelaxed(ink: FloatArray, w: Int, h: Int): Bitmap? {
     val s = inkStats(ink, w, h) ?: return null
-    return if (isCleanRelaxed(s) && !isFrameMask(ink, w, s)) buildMask(ink, w, h, s) else null
+    return if (isCleanRelaxed(s)) buildMask(ink, w, h, s) else null
 }
 
 /**
@@ -445,37 +411,6 @@ private fun contrastMask(px: IntArray, w: Int, h: Int): Bitmap? {
     for (i in ink.indices) {
         val p = px[i]
         ink[i] = smooth(0.12f, 0.35f, dist(p, dom)) * ((p ushr 24) / 255f)
-    }
-    // Ink connected to the icon border is background around a tile, not the
-    // logo inside it; flood it away so only enclosed shapes remain.
-    val seen = BooleanArray(w * h)
-    val stack = IntArray(w * h)
-    var sp = 0
-    fun push(i: Int) {
-        if (!seen[i] && ink[i] > 0.35f) { seen[i] = true; stack[sp++] = i }
-    }
-    for (x in 0 until w) { push(x); push((h - 1) * w + x) }
-    for (y in 0 until h) { push(y * w); push(y * w + w - 1) }
-    while (sp > 0) {
-        val i = stack[--sp]
-        ink[i] = 0f
-        val x = i % w
-        val y = i / w
-        if (x > 0) push(i - 1)
-        if (x < w - 1) push(i + 1)
-        if (y > 0) push(i - w)
-        if (y < h - 1) push(i + w)
-    }
-    val s = inkStats(ink, w, h) ?: return null
-    if (isFrameMask(ink, w, s)) {
-        // The dominant color was the page around a dark tile, so ink is the
-        // tile itself and the glyph is the cut-out complement inside it.
-        val inv = FloatArray(w * h)
-        for (y in s.minY..s.maxY) for (x in s.minX..s.maxX) {
-            val i = y * w + x
-            if ((px[i] ushr 24) > 128) inv[i] = 1f - ink[i]
-        }
-        return maskIfRelaxed(inv, w, h)
     }
     return maskIfRelaxed(ink, w, h)
 }
@@ -516,7 +451,7 @@ private fun alphaMaskRelaxed(px: IntArray, w: Int, h: Int): Bitmap? {
     val ink = FloatArray(w * h)
     for (i in ink.indices) ink[i] = (px[i] ushr 24) / 255f
     val s = inkStats(ink, w, h) ?: return null
-    val ok = s.coverage in 0.008f..0.70f && s.fill <= 0.88f && s.bw >= 6 && s.bh >= 6 && !isFrameMask(ink, w, s)
+    val ok = s.coverage in 0.008f..0.70f && s.fill <= 0.88f && s.bw >= 6 && s.bh >= 6
     return if (ok) buildMask(ink, w, h, s) else null
 }
 
@@ -613,7 +548,7 @@ private fun extractGlyph(bmp: Bitmap, depth: Int): Glyph {
         }
     }
     val s = inkStats(ink, w, h)
-    if (s != null && isClean(s, 0.93f) && !isFrameMask(ink, w, s)) return Glyph(buildMask(ink, w, h, s), bgColor)
+    if (s != null && isClean(s, 0.93f)) return Glyph(buildMask(ink, w, h, s), bgColor)
 
     // The "logo" is a big solid tile covering most of the icon (e.g. a white square with the real
     // logo inside it). Look inside the tile once.

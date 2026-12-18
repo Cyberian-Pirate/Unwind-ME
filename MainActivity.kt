@@ -219,6 +219,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // Long-press menu, its uninstall confirmation, and Home reorder mode
     var menu by remember { mutableStateOf<MenuState?>(null) }
     var confirmUninstall by remember { mutableStateOf<AppEntry?>(null) }
+    var confirmRemoveHome by remember { mutableStateOf<AppEntry?>(null) }
     var reorder by remember { mutableStateOf<Reorder?>(null) }
     // After dropping a moved tile with OK, the matching key release must
     // not fall through to the tile and launch the app.
@@ -364,6 +365,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             showLockStats = false
             menu = null
             confirmUninstall = null
+            confirmRemoveHome = null
             reorder = null
             focusKick++
         }
@@ -456,6 +458,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     fun closeMenu(refocus: Boolean = true) {
         menu = null
         confirmUninstall = null
+        confirmRemoveHome = null
         if (refocus) focusKick++
     }
 
@@ -497,8 +500,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         }
         if (isFav) {
             items += MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from Home") {
-                toggleFav(app.pkg)
-                closeMenu()
+                confirmRemoveHome = app
             }
         } else {
             items += MenuItem(Icons.Rounded.AddCircleOutline, "Add to Home") {
@@ -696,12 +698,13 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // Back closes the uninstall confirmation back to the menu first,
     // then the menu itself, then cancels a move in progress.
     BackHandler(enabled = confirmUninstall != null) { confirmUninstall = null }
-    BackHandler(enabled = menu != null && confirmUninstall == null) { closeMenu() }
+    BackHandler(enabled = confirmRemoveHome != null) { confirmRemoveHome = null }
+    BackHandler(enabled = menu != null && confirmUninstall == null && confirmRemoveHome == null) { closeMenu() }
     BackHandler(enabled = reorder != null) { cancelMove() }
     // When Unwind is the Home app, Back on the Home page does nothing (it shouldn't close the launcher)
     BackHandler(
         enabled = isHome && screen == Screen.Home && popup == Popup.None &&
-            menu == null && reorder == null && confirmUninstall == null && !lockOverlayOpen,
+            menu == null && reorder == null && confirmUninstall == null && confirmRemoveHome == null && !lockOverlayOpen,
     ) { }
     BackHandler(enabled = popup != Popup.None) { closePopup() }
 
@@ -711,6 +714,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         if (screen != Screen.Home) {
             menu = null
             confirmUninstall = null
+            confirmRemoveHome = null
             reorder = null
         }
     }
@@ -795,7 +799,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             Box(
                 Modifier.fillMaxSize().focusProperties {
                     canFocus = popup == Popup.None && !showIntro && moveApp == null &&
-                        pendingRestore == null && menu == null && confirmUninstall == null &&
+                        pendingRestore == null && menu == null && confirmUninstall == null && confirmRemoveHome == null &&
                         !lockOverlayOpen
                 }.focusGroup(),
             ) {
@@ -1066,7 +1070,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             // The menu stays composed under the uninstall confirmation so
             // Back or Cancel returns to it; only one is visible at a time.
             menu?.let { state ->
-                if (confirmUninstall == null) {
+                if (confirmUninstall == null && confirmRemoveHome == null) {
                     AppMenuDialog(
                         app = state.app,
                         anchor = state.anchor,
@@ -1074,6 +1078,17 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         onDismiss = { closeMenu() },
                     )
                 }
+            }
+
+            confirmRemoveHome?.let { app ->
+                RemoveFromHomeDialog(
+                    app = app,
+                    onCancel = { confirmRemoveHome = null },
+                    onRemove = {
+                        toggleFav(app.pkg)
+                        closeMenu()
+                    },
+                )
             }
 
             confirmUninstall?.let { app ->

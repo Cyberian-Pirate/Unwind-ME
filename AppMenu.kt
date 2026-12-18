@@ -333,6 +333,96 @@ fun UninstallDialog(app: AppEntry, onCancel: () -> Unit, onUninstall: () -> Unit
     }
 }
 
+/**
+ * Confirmation before a favourite leaves Home, so one stray OK on the
+ * long-press menu cannot remove a tile. Focus starts on Cancel, matching
+ * the uninstall dialog; the app itself stays installed either way.
+ */
+@Composable
+fun RemoveFromHomeDialog(app: AppEntry, onCancel: () -> Unit, onRemove: () -> Unit) {
+    val ui = LocalUi.current
+    val cancelFocus = remember { FocusRequester() }
+    val removeFocus = remember { FocusRequester() }
+    LaunchedEffect(app.pkg) {
+        delay(150)
+        runCatching { cancelFocus.requestFocus() }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassColumn(
+            Modifier.width(560.dp),
+            shape = RoundedCornerShape(24.dp),
+            dim = 0.55f,
+            padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "Remove ${app.label} from Home?",
+                color = inkFg(),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "The tile leaves Home. The app stays installed and can be added back from All apps.",
+                color = inkMuted(0.9f),
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                OptionCard(
+                    selected = true,
+                    w = 220.dp,
+                    h = 56.dp,
+                    modifier = Modifier.focusRequester(cancelFocus).dpad(right = removeFocus),
+                    glassBackground = false,
+                    onClick = onCancel,
+                ) {
+                    Box(
+                        Modifier.fillMaxSize().background(ui.wp.accent, RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Cancel",
+                            color = ui.wp.dark,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                OptionCard(
+                    selected = false,
+                    w = 220.dp,
+                    h = 56.dp,
+                    modifier = Modifier.focusRequester(removeFocus).dpad(left = cancelFocus),
+                    glassBackground = false,
+                    onClick = onRemove,
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .border(1.dp, DangerRed.copy(alpha = 0.8f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Remove",
+                            color = DangerRed,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** The pill at the bottom of Home while a favourite is being moved. */
 @Composable
 fun MoveHintBar(label: String, modifier: Modifier = Modifier) {

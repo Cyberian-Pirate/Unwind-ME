@@ -478,7 +478,10 @@ fun TopPill(
 ) {
     val fmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     var time by remember { mutableStateOf(fmt.format(Date())) }
-    LaunchedEffect(Unit) {
+    // Keyed on Home being foreground: no point reformatting a clock
+    // behind YouTube every 15 seconds. Refreshes at once on return.
+    LaunchedEffect(HomeResumed.value) {
+        if (!HomeResumed.value) return@LaunchedEffect
         while (true) {
             time = fmt.format(Date())
             delay(15_000)

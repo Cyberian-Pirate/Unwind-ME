@@ -419,7 +419,10 @@ fun NewsTicker(headlines: List<String>, modifier: Modifier) {
     // frame. The offset wraps by exactly one period, so the loop has
     // no gap.
     var scrollX by remember { mutableStateOf(0f) }
-    LaunchedEffect(single, period, speedPx) {
+    LaunchedEffect(single, period, speedPx, HomeResumed.value) {
+        // Frozen while another app is in front; the frame loop would
+        // otherwise keep asking for vsync behind the video.
+        if (!HomeResumed.value) return@LaunchedEffect
         scrollX = 0f
         android.util.Log.d("UnwindNews", "ticker singleLen=${single.length} singleW=$singleW period=$period holderW=$holderW")
         if (period <= 0f || speedPx <= 0f) return@LaunchedEffect

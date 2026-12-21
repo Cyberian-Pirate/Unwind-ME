@@ -105,6 +105,16 @@ private class Reorder(
     val current: List<String>,
 )
 
+// True only while Home is the foreground activity. Every Home-only
+// loop and animation keys off this: a launcher sitting behind
+// YouTube has no business waking up every 20 seconds to tick a
+// clock nobody can see, and on a 2 GB TV those wake-ups compete
+// with the video decoder. The prayer banner and lock timers live
+// in PrayerBannerService and deliberately ignore this flag.
+object HomeResumed {
+    var value by mutableStateOf(false)
+}
+
 class MainActivity : ComponentActivity() {
     private var resumeTick by mutableIntStateOf(0)
     private var homeTick by mutableIntStateOf(0)
@@ -129,7 +139,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        HomeResumed.value = true
         resumeTick++
+    }
+
+    override fun onPause() {
+        // Another app is taking the screen. Flipping this stops the
+        // Home loops and lets LauncherApp drop its large bitmaps;
+        // the banner/lock service keeps running untouched.
+        HomeResumed.value = false
+        super.onPause()
     }
 }
 
@@ -239,6 +258,26 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     val pinSet = remember(pinSetTick, settings) { ParentPin.isSet(ctx) }
     val lockOverlayOpen = lockApp != null || pinFlow != null ||
         showLockedAppsPicker || showForgotPin || showLockStats
+    val resumed = HomeResumed.value
+
+    // While another app is in front, Home holds nothing large: the
+    // wallpaper, its blurred glass copies, the app list with every
+    // icon bitmap, and the gallery list are all dropped so the GC
+    // can hand that RAM to the foreground app. References are
+    // dropped rather than recycled, because Compose may still hold
+    // the same bitmaps in a fading layer and drawing a recycled
+    // bitmap crashes. Everything reloads on return (apps via the
+    // resume tick, wallpaper via its effect below), so Home may
+    // take a moment to redraw; that trade was accepted for the RAM.
+    LaunchedEffect(resumed) {
+        if (!resumed) {
+            wall = null
+            backdrops = null
+            apps = emptyList()
+            gallery = null
+            clearIconCache()
+        }
+    }
 
     val wp = wall?.wp ?: WALLPAPERS[settings.wallpaper.coerceIn(0, WALLPAPERS.lastIndex)]
     val storagePerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
@@ -320,7 +359,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // cache itself only refetches from JAKIM when it is a day old). The
     // short interval keeps the card and night mode on the right day
     // across midnight.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
         prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx) }
         while (true) {
             delay(5 * 60 * 1000L)
@@ -331,7 +371,11 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // caught while Home sits open. Checking every 20 seconds keeps the
     // edge inside the prayer minute without waking the TV often.
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
+        // Refresh at once on return so night mode and the date line
+        // are right immediately, not up to 20 seconds later.
+        nowMillis = System.currentTimeMillis()
         while (true) {
             delay(20_000L)
             nowMillis = System.currentTimeMillis()
@@ -339,7 +383,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     }
     // News: load once, then refresh every 10 minutes. A failed fetch keeps
     // the old headlines, so the ticker never goes empty on a bad network day.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
         while (true) {
             headlines = withContext(Dispatchers.IO) { loadNews(ctx) }
             delay(10 * 60 * 1000L)
@@ -347,7 +392,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     }
     // Holidays: load once, then re-check every hour. The day's holiday
     // only changes at midnight, and the cache itself refetches weekly.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
         while (true) {
             holidays = withContext(Dispatchers.IO) { loadHolidays(ctx) }
             delay(60 * 60 * 1000L)
@@ -372,7 +418,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     }
 
     // Load whichever wallpaper is selected (stock, Bing daily, or your own picture)
-    LaunchedEffect(settings.wallSource, settings.wallpaper, wallVersion) {
+    LaunchedEffect(settings.wallSource, settings.wallpaper, wallVersion, resumed) {
+        if (!resumed) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) { loadWallpaper(ctx, settings) }
         if (loaded != null) wall = loaded
     }
@@ -380,7 +427,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // shape. The Liquid copy also carries the launcher scrims below,
     // so its panels and ink sampler see the real backdrop.
     val scrimA = (0.45f + 0.35f * wp.luma).coerceIn(0.45f, 0.85f)
-    LaunchedEffect(wall, rootSize, scrimA) {
+    LaunchedEffect(wall, rootSize, scrimA, resumed) {
+        if (!resumed) return@LaunchedEffect
         val w = wall
         if (w != null && rootSize.width > 0 && rootSize.height > 0) {
             val aspect = rootSize.width.toFloat() / rootSize.height
@@ -388,7 +436,8 @@ fun LauncherApp(tick: Int, homeTick: Int) {
         }
     }
     // Bing image of the day: check when opened and then every half hour while the launcher is up
-    LaunchedEffect(settings.wallSource, tick) {
+    LaunchedEffect(settings.wallSource, tick, resumed) {
+        if (!resumed) return@LaunchedEffect
         if (settings.wallSource == WallSource.Bing) {
             if (wallStatus.isBlank()) wallStatus = "Checking for today's wallpaper..."
             while (true) {
@@ -405,13 +454,14 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             wallStatus = ""
         }
     }
-    LaunchedEffect(screen, storageOk) {
-        if (screen == Screen.Gallery && storageOk) {
+    LaunchedEffect(screen, storageOk, resumed) {
+        if (resumed && screen == Screen.Gallery && storageOk) {
             gallery = null
             gallery = withContext(Dispatchers.IO) { queryImages(ctx) }
         }
     }
-    LaunchedEffect(popup, permTick) {
+    LaunchedEffect(popup, permTick, resumed) {
+        if (!resumed) return@LaunchedEffect
         when (popup) {
             Popup.Wifi -> {
                 while (true) {

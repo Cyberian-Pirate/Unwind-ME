@@ -41,6 +41,14 @@ private class Built(val icon: ImageBitmap, val mask: ImageBitmap?, val bg: Color
 
 private val iconCache = HashMap<String, Built>()
 
+// Called when Home leaves the screen so the icon bitmaps can be
+// reclaimed while another app (YouTube, a movie) needs the RAM on
+// this 2 GB TV. loadApps rebuilds them on return; nothing on disk
+// is touched, so this is not a cache clear of any other app.
+fun clearIconCache() {
+    iconCache.clear()
+}
+
 fun loadApps(ctx: Context): List<AppEntry> {
     val pm = ctx.packageManager
     val density = ctx.resources.displayMetrics.density

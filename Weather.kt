@@ -7,14 +7,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.roundToInt
 
-// Current weather for Seri Kembangan from Open-Meteo (no key), in the
-// same cache-first style as Prayer.kt: the screensaver shows the cached
-// reading while a fresh one is fetched, and never goes empty on a bad
-// network day. Refreshed when the cache is older than 30 minutes.
-private const val WEATHER_CACHE = "weather.json"
+// Current weather from Open-Meteo (no key) for the representative
+// town of the chosen prayer zone, in the same cache-first style as
+// Prayer.kt: the screensaver shows the cached reading while a fresh
+// one is fetched, and never goes empty on a bad network day.
+// Refreshed when the cache is older than 30 minutes. Each zone
+// caches separately, so a zone change cannot show the old town.
+private fun weatherCache(code: String): String = "weather_$code.json"
 private const val WEATHER_TTL_MS = 30L * 60L * 1000L
-private const val WEATHER_URL =
-    "https://api.open-meteo.com/v1/forecast?latitude=3.02&longitude=101.70" +
+private fun weatherUrl(zone: PrayerZone): String =
+    "https://api.open-meteo.com/v1/forecast?latitude=${zone.latitude}&longitude=${zone.longitude}" +
         "&current=temperature_2m,weather_code&timezone=Asia%2FSingapore"
 
 enum class WeatherIcon { SUN, CLOUD, RAIN, SNOW, THUNDER }
@@ -68,9 +70,9 @@ private fun parseWeather(json: String): WeatherNow? {
     }
 }
 
-private fun fetchWeatherJson(): String? {
+private fun fetchWeatherJson(zone: PrayerZone): String? {
     return try {
-        val c = URL(WEATHER_URL).openConnection() as HttpURLConnection
+        val c = URL(weatherUrl(zone)).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 10_000
         c.setRequestProperty("User-Agent", "UnwindLauncher/2.2")
@@ -81,8 +83,9 @@ private fun fetchWeatherJson(): String? {
     }
 }
 
-fun loadWeather(ctx: Context): WeatherNow? {
-    val file = File(ctx.filesDir, WEATHER_CACHE)
+fun loadWeather(ctx: Context, zoneCode: String = loadSettings(ctx).prayerZone): WeatherNow? {
+    val zone = prayerZone(zoneCode)
+    val file = File(ctx.filesDir, weatherCache(zone.code))
     var now: WeatherNow? = null
     if (file.exists()) {
         now = try {
@@ -91,9 +94,20 @@ fun loadWeather(ctx: Context): WeatherNow? {
             null
         }
     }
+    // WLY01 keeps the pre-zone Seri Kembangan point and cache.
+    if (now == null && zone.code == "WLY01") {
+        val legacy = File(ctx.filesDir, "weather.json")
+        if (legacy.exists()) {
+            now = try {
+                parseWeather(legacy.readText())
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
     val stale = now == null || System.currentTimeMillis() - file.lastModified() >= WEATHER_TTL_MS
     if (stale) {
-        val fresh = fetchWeatherJson()
+        val fresh = fetchWeatherJson(zone)
         if (fresh != null) {
             try {
                 file.writeText(fresh)

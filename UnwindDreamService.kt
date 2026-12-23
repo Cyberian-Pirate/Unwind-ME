@@ -348,10 +348,11 @@ class UnwindDreamService : DreamService() {
 
     private fun refreshData() {
         Thread {
-            val freshPrayer = loadPrayer(this)
-            val freshWeather = loadWeather(this)
-            runCatching { refreshBing(this) }
             val settings = loadSettings(this)
+            val zone = prayerZone(settings.prayerZone)
+            val freshPrayer = loadPrayer(this, zone.code)
+            val freshWeather = loadWeather(this, zone.code)
+            runCatching { refreshBing(this) }
             nightSettings = settings
             val wall = loadWallpaper(this, settings)
             var backdrop: Bitmap? = null
@@ -373,7 +374,7 @@ class UnwindDreamService : DreamService() {
                 weatherGlyph.icon = weather?.icon ?: WeatherIcon.CLOUD
                 weatherGlyph.invalidate()
                 weatherView.text =
-                    "${weather?.degrees ?: "--\u00b0"}   ${weather?.text ?: "—"}  \u00b7  Seri Kembangan"
+                    "${weather?.degrees ?: "--\u00b0"}   ${weather?.text ?: "—"}  \u00b7  ${zone.weatherPlace}"
                 updateClock(Calendar.getInstance())
             }
         }.start()

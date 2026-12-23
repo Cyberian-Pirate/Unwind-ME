@@ -9,11 +9,13 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-// Prayer times for Putrajaya, JAKIM zone WLY01. Same source Glass TV used.
-private const val PRAYER_ZONE = "WLY01"
-private const val PRAYER_URL =
-    "https://www.e-solat.gov.my/index.php?r=esolatApi/TakwimSolat&period=week&zone=WLY01"
-private const val PRAYER_CACHE = "prayer.json"
+// Prayer times from JAKIM e-Solat for the zone chosen in
+// Preferences (Putrajaya WLY01 until someone changes it). Each zone
+// caches in its own file, so switching zone can never show the old
+// zone's times while the new ones load.
+private fun prayerUrl(code: String): String =
+    "https://www.e-solat.gov.my/index.php?r=esolatApi/TakwimSolat&period=week&zone=$code"
+private fun prayerCache(code: String): String = "prayer_$code.json"
 private const val DAY_MS = 24 * 60 * 60 * 1000L
 
 val PRAYER_NAMES = listOf("Subuh", "Zohor", "Asar", "Maghrib", "Isyak")
@@ -111,9 +113,9 @@ fun parsePrayerDay(json: String, today: Calendar): PrayerDay? {
     }
 }
 
-private fun fetchPrayerJson(): String? {
+private fun fetchPrayerJson(code: String): String? {
     return try {
-        val c = URL(PRAYER_URL).openConnection() as HttpURLConnection
+        val c = URL(prayerUrl(code)).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 15_000
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android TV) UnwindLauncher")
@@ -133,9 +135,10 @@ private fun fetchPrayerJson(): String? {
 // the cached times; when there is no cache at all the caller gets null
 // and the card shows "--:--" instead of invented times.
 // Call from a background thread.
-fun loadPrayer(ctx: Context): PrayerDay? {
+fun loadPrayer(ctx: Context, zoneCode: String = loadSettings(ctx).prayerZone): PrayerDay? {
+    val code = prayerZone(zoneCode).code
     val today = Calendar.getInstance()
-    val file = File(ctx.filesDir, PRAYER_CACHE)
+    val file = File(ctx.filesDir, prayerCache(code))
     var day: PrayerDay? = null
     if (file.exists()) {
         day = try {
@@ -144,9 +147,22 @@ fun loadPrayer(ctx: Context): PrayerDay? {
             null
         }
     }
+    // Builds before the zone setting cached Putrajaya as prayer.json.
+    // Reuse it for WLY01 so the first open after updating still has
+    // times even with no network.
+    if (day == null && code == "WLY01") {
+        val legacy = File(ctx.filesDir, "prayer.json")
+        if (legacy.exists()) {
+            day = try {
+                parsePrayerDay(legacy.readText(), today)
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
     val stale = day == null || System.currentTimeMillis() - file.lastModified() >= DAY_MS
     if (stale) {
-        val fresh = fetchPrayerJson()
+        val fresh = fetchPrayerJson(code)
         if (fresh != null) {
             try {
                 file.writeText(fresh)

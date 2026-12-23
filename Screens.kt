@@ -111,6 +111,7 @@ private fun HomeTile(
     onLaunch: (AppEntry) -> Unit,
     onAdd: () -> Unit,
     onMenu: ((AppEntry, TileAnchor) -> Unit)? = null,
+    onFocus: () -> Unit = {},
 ) {
     val ui = LocalUi.current
     if (app != null) {
@@ -120,6 +121,7 @@ private fun HomeTile(
             onClick = { onLaunch(app) },
             moving = moving,
             locked = locked,
+            onFocus = onFocus,
             onLongPress = if (onMenu == null) null else { anchor -> onMenu(app, anchor) },
         ) { d, focused -> AppGlyph(app, d, focused) }
     } else {
@@ -133,6 +135,7 @@ private fun HomeTile(
 fun HomeContent(
     favApps: List<AppEntry>,
     focusKick: Int,
+    resumeTick: Int = 0,
     nav: Nav,
     prayer: PrayerDay?,
     headlines: List<String>,
@@ -143,6 +146,7 @@ fun HomeContent(
     onLaunch: (AppEntry) -> Unit,
     onAdd: () -> Unit,
     onMenu: (AppEntry, Int, TileAnchor) -> Unit = { _, _, _ -> },
+    onFocusIndex: (Int) -> Unit = {},
 ) {
     val ui = LocalUi.current
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
@@ -153,10 +157,28 @@ fun HomeContent(
     val tileReqs = remember { HashMap<Int, FocusRequester>() }
     fun reqFor(i: Int): FocusRequester =
         if (i == 0) nav.content else tileReqs.getOrPut(i) { FocusRequester() }
-    LaunchedEffect(favApps.size, focusKick) {
-        delay(200)
-        val last = favApps.size // the "Add apps" tile sits after the favourites
-        runCatching { reqFor(focusIndex.coerceIn(0, last)).requestFocus() }
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val stackedScroll = rememberScrollState()
+    // Focus is only requested once favourites exist. Requesting it
+    // while loadApps was still running left focus nowhere, or on
+    // the Add apps tile, which is the one tile composed before the
+    // favourites arrive. The target is the remembered favourite
+    // (the first one on power-on, the just-exited app on return),
+    // never Add apps while favourites exist, and the request is
+    // retried briefly because a tile that has only just composed
+    // may not accept focus on the first attempt.
+    val favKey = favApps.joinToString(",") { it.pkg }
+    LaunchedEffect(favKey, focusKick, resumeTick) {
+        if (favApps.isEmpty()) return@LaunchedEffect
+        val target = focusIndex.coerceIn(0, favApps.lastIndex)
+        if (ui.settings.homeLayout != HomeLayout.Stacked) {
+            runCatching { rowState.scrollToItem(target) }
+        }
+        for (wait in listOf(0L, 120L, 300L, 600L)) {
+            if (wait > 0) delay(wait)
+            val ok = runCatching { reqFor(target).requestFocus() }.getOrDefault(false)
+            if (ok) break
+        }
     }
 
     val stacked = ui.settings.homeLayout == HomeLayout.Stacked
@@ -190,7 +212,6 @@ fun HomeContent(
             if (!stacked) {
                 Spacer(Modifier.weight(1f))
                 // Endless row. With the dock on, the glass bar stays put and the apps slide across it.
-                val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val movingIndex = favApps.indexOfFirst { it.pkg == movingPkg }
                 // Keep the tile being moved on screen as it swaps along the row
                 LaunchedEffect(movingIndex) {
@@ -225,6 +246,7 @@ fun HomeContent(
                                 onLaunch = onLaunch,
                                 onAdd = onAdd,
                                 onMenu = { a, anchor -> onMenu(a, i, anchor) },
+                                onFocus = { if (app != null) onFocusIndex(i) },
                             )
                         }
                     }
@@ -237,7 +259,7 @@ fun HomeContent(
                     Modifier.weight(1f).fillMaxWidth().offset(x = -side),
                     contentAlignment = Alignment.BottomStart,
                 ) {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
+                    Column(Modifier.verticalScroll(stackedScroll).padding(vertical = 18.dp)) {
                         rows.forEachIndexed { ri, row ->
                             if (ri > 0) Spacer(Modifier.height(14.dp))
                             GlassRow(
@@ -263,6 +285,7 @@ fun HomeContent(
                                         onLaunch = onLaunch,
                                         onAdd = onAdd,
                                         onMenu = { a, anchor -> onMenu(a, index, anchor) },
+                                        onFocus = { if (app != null) onFocusIndex(index) },
                                     )
                                 }
                             }
@@ -327,7 +350,7 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("PUTRAJAYA", color = inkMuted(0.8f), fontSize = 11.sp)
+                Text(prayerZone(ui.settings.prayerZone).town.uppercase(), color = inkMuted(0.8f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // Hijri date from JAKIM's own API, same style as the location
             // text (11sp, white 0.8), bold, pushed to the right edge.
@@ -864,6 +887,7 @@ fun SettingsScreen(
     onOpenHomeSettings: () -> Unit,
     onEditGreeting: (DayPart) -> Unit,
     onReplayIntro: () -> Unit,
+    onPickPrayerZone: () -> Unit,
 ) {
     val ui = LocalUi.current
     val ctx = LocalContext.current
@@ -893,6 +917,7 @@ fun SettingsScreen(
     val lockIntervalFocus = remember { FocusRequester() }
     val lockQuestionModeFocus = remember { FocusRequester() }
     val lockStatsFocus = remember { FocusRequester() }
+    val prayerZoneFocus = remember { FocusRequester() }
     LaunchedEffect(focusKick) {
         delay(200)
         val target = when {
@@ -905,6 +930,7 @@ fun SettingsScreen(
             focusReturn == "lockInterval" -> lockIntervalFocus
             focusReturn == "lockQuestionMode" -> lockQuestionModeFocus
             focusReturn == "lockStats" -> lockStatsFocus
+            focusReturn == "prayerZone" -> prayerZoneFocus
             focusReturn?.startsWith("greeting:") == true -> {
                 val part = DayPart.values().firstOrNull { it.name == focusReturn.orEmpty().removePrefix("greeting:") }
                 part?.let { greetingFocus[it.ordinal] } ?: nav.content
@@ -1116,7 +1142,36 @@ fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
 
         // Prayer times and news ticker
-        SectionTitle("Waktu solat", "Prayer times for Putrajaya and the breaking news ticker on Home")
+        SectionTitle(
+            "Waktu solat",
+            "Prayer card, banner, night mode and screensaver weather follow the zone",
+        )
+        val zone = prayerZone(settings.prayerZone)
+        OptionCard(
+            selected = false,
+            w = 560.dp,
+            h = 64.dp,
+            modifier = Modifier.focusRequester(prayerZoneFocus).then(toRail),
+            onClick = onPickPrayerZone,
+        ) {
+            Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp)) {
+                Text("Prayer zone", color = inkFg(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "${zone.town} · ${zone.code} (current)",
+                    color = inkMuted(0.75f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                "›",
+                color = inkMuted(0.75f),
+                fontSize = 20.sp,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         ToggleCard(if (settings.showPrayer) "Prayer card on" else "Prayer card off", settings.showPrayer, toRail) {
             onChange(settings.copy(showPrayer = !settings.showPrayer))
         }
@@ -1138,7 +1193,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(24.dp))
 
         // Night mode
-        SectionTitle("Night mode", "Dims Home after Isyak until Subuh (Putrajaya times)")
+        SectionTitle("Night mode", "Dims Home after Isyak until Subuh (${prayerZone(settings.prayerZone).town} times)")
         ToggleCard(if (settings.nightMode) "Night mode on" else "Night mode off", settings.nightMode, toRail) {
             onChange(settings.copy(nightMode = !settings.nightMode))
         }

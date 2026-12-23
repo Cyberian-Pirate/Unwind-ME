@@ -166,7 +166,10 @@ class PrayerBannerService : Service() {
             now.get(Calendar.DAY_OF_MONTH),
         )
         val prefs = getSharedPreferences("prayer_banner", Context.MODE_PRIVATE)
-        val firedKey = "$todayKey:${PRAYER_NAMES[idx]}"
+        // The zone is part of the key: changing zone mid-day must not
+        // suppress the new zone's banner for a prayer whose old-zone
+        // minute already fired.
+        val firedKey = "$todayKey:${loadSettings(this).prayerZone}:${PRAYER_NAMES[idx]}"
         if (prefs.getBoolean(firedKey, false)) return
         prefs.edit().putBoolean(firedKey, true).apply()
         if (!Settings.canDrawOverlays(this)) return

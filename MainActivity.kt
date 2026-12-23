@@ -254,28 +254,27 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     var showLockedAppsPicker by remember { mutableStateOf(false) }
     var showForgotPin by remember { mutableStateOf(false) }
     var showLockStats by remember { mutableStateOf(false) }
+    var showZonePicker by remember { mutableStateOf(false) }
     var pinSetTick by remember { mutableIntStateOf(0) }
     val pinSet = remember(pinSetTick, settings) { ParentPin.isSet(ctx) }
     val lockOverlayOpen = lockApp != null || pinFlow != null ||
-        showLockedAppsPicker || showForgotPin || showLockStats
+        showLockedAppsPicker || showForgotPin || showLockStats || showZonePicker
     val resumed = HomeResumed.value
 
-    // While another app is in front, Home holds nothing large: the
-    // wallpaper, its blurred glass copies, the app list with every
-    // icon bitmap, and the gallery list are all dropped so the GC
-    // can hand that RAM to the foreground app. References are
+    // While another app is in front, Home drops only its large
+    // bitmaps: the wallpaper and its blurred glass copies. The app
+    // list and favourite icons stay in memory; dropping them saved
+    // little RAM and left Home with no tiles for seconds on every
+    // return, which Azuan rightly called annoying. References are
     // dropped rather than recycled, because Compose may still hold
     // the same bitmaps in a fading layer and drawing a recycled
-    // bitmap crashes. Everything reloads on return (apps via the
-    // resume tick, wallpaper via its effect below), so Home may
-    // take a moment to redraw; that trade was accepted for the RAM.
+    // bitmap crashes. The wallpaper reloads on return; tiles are
+    // already there.
     LaunchedEffect(resumed) {
         if (!resumed) {
             wall = null
             backdrops = null
-            apps = emptyList()
             gallery = null
-            clearIconCache()
         }
     }
 
@@ -359,12 +358,15 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // cache itself only refetches from JAKIM when it is a day old). The
     // short interval keeps the card and night mode on the right day
     // across midnight.
-    LaunchedEffect(resumed) {
+    // A zone change clears the card at once; per-zone cache files
+    // mean the old zone's times can never show for the new zone.
+    LaunchedEffect(settings.prayerZone) { prayerToday = null }
+    LaunchedEffect(resumed, settings.prayerZone) {
         if (!resumed) return@LaunchedEffect
-        prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx) }
+        prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx, settings.prayerZone) }
         while (true) {
             delay(5 * 60 * 1000L)
-            prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx) }
+            prayerToday = withContext(Dispatchers.IO) { loadPrayer(ctx, settings.prayerZone) }
         }
     }
     // A minute clock for night mode, so the Isyak and Subuh edges are
@@ -409,6 +411,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
             showLockedAppsPicker = false
             showForgotPin = false
             showLockStats = false
+            showZonePicker = false
             menu = null
             confirmUninstall = null
             confirmRemoveHome = null
@@ -578,6 +581,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     // ---------- Times-table lock ----------
 
     fun requestLaunch(app: AppEntry) {
+        // Returning from this app should land focus back on its
+        // tile, not on the first tile or nowhere.
+        val favIndex = baseFavPkgs.indexOf(app.pkg)
+        if (favIndex >= 0) homeFocusIndex = favIndex
         if (!settings.lockEnabled || app.pkg !in settings.lockedApps) {
             launchApp(ctx, app)
             return
@@ -743,7 +750,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
     BackHandler(enabled = screen != Screen.Home && pendingRestore == null && !lockOverlayOpen) {
         val returningToSettings = screen == Screen.Gallery || screen == Screen.Greeting
         screen = if (returningToSettings) Screen.Settings else Screen.Home
-        if (returningToSettings) focusKick++
+        focusKick++
     }
     BackHandler(enabled = pendingRestore != null) { cancelRestore() }
     // Inside a folder, Back goes to the folder list first
@@ -886,6 +893,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     Screen.Home -> HomeContent(
                         favApps = favApps,
                         focusKick = focusKick,
+                        resumeTick = tick,
                         nav = nav,
                         prayer = prayerToday,
                         headlines = headlines,
@@ -896,6 +904,7 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                         onLaunch = { requestLaunch(it) },
                         onAdd = { screen = Screen.Edit },
                         onMenu = { app, index, anchor -> openMenu(app, anchor, fromHome = true, homeIndex = index) },
+                        onFocusIndex = { homeFocusIndex = it },
                     )
                     Screen.Apps -> if (settings.appsView == AppsView.Folders) {
                         AppFolders(
@@ -1016,6 +1025,10 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                             screen = Screen.Greeting
                         },
                         onReplayIntro = { showIntro = true },
+                        onPickPrayerZone = {
+                            settingsFocusReturn = "prayerZone"
+                            showZonePicker = true
+                        },
                     )
                     Screen.Greeting -> GreetingEditor(
                         part = greetPart,
@@ -1120,6 +1133,21 @@ fun LauncherApp(tick: Int, homeTick: Int) {
                     backup = backup,
                     onCancel = { cancelRestore() },
                     onRestore = { applyRestore(backup) },
+                )
+            }
+
+            if (showZonePicker) {
+                PrayerZonePicker(
+                    currentCode = settings.prayerZone,
+                    onDismiss = {
+                        showZonePicker = false
+                        focusKick++
+                    },
+                    onPick = { zone ->
+                        showZonePicker = false
+                        updateSettings(settings.copy(prayerZone = zone.code))
+                        focusKick++
+                    },
                 )
             }
 

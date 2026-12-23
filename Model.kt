@@ -139,6 +139,10 @@ data class LauncherSettings(
     val appsView: AppsView = AppsView.List,
     val greetings: Map<DayPart, Greeting> = DEFAULT_GREETINGS,
     val showPrayer: Boolean = true,
+    // JAKIM zone for the prayer card, banner, night mode and the
+    // screensaver weather. Putrajaya stays the default so an update
+    // never changes an existing TV on its own.
+    val prayerZone: String = "WLY01",
     val showTicker: Boolean = true,
     // Night mode dims Home from Isyak to Subuh. Off until Azuan turns it
     // on, so an update never changes Home on its own. nightBrightKey is
@@ -187,6 +191,7 @@ fun loadSettings(ctx: Context): LauncherSettings {
         dockPos = parseEnum(p.getString("dockPos", null), d.dockPos),
         appsView = parseEnum(p.getString("appsView", null), d.appsView),
         showPrayer = p.getBoolean("showPrayer", d.showPrayer),
+        prayerZone = prayerZone(p.getString("prayerZone", d.prayerZone)).code,
         showTicker = p.getBoolean("showTicker", d.showTicker),
         nightMode = p.getBoolean("nightMode", d.nightMode),
         nightLevel = parseEnum(p.getString("nightLevel", null), d.nightLevel),
@@ -217,6 +222,7 @@ fun saveSettings(ctx: Context, s: LauncherSettings) {
         .putString("dockPos", s.dockPos.name)
         .putString("appsView", s.appsView.name)
         .putBoolean("showPrayer", s.showPrayer)
+        .putString("prayerZone", prayerZone(s.prayerZone).code)
         .putBoolean("showTicker", s.showTicker)
         .putBoolean("nightMode", s.nightMode)
         .putString("nightLevel", s.nightLevel.name)

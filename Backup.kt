@@ -90,6 +90,7 @@ private fun settingsJson(s: LauncherSettings): JSONObject {
         .put("dockPos", s.dockPos.name)
         .put("appsView", s.appsView.name)
         .put("showPrayer", s.showPrayer)
+        .put("prayerZone", prayerZone(s.prayerZone).code)
         .put("showTicker", s.showTicker)
         .put("nightMode", s.nightMode)
         .put("nightLevel", s.nightLevel.name)
@@ -234,6 +235,7 @@ private fun parseSettings(json: JSONObject): LauncherSettings {
         appsView = backupEnum(json.optString("appsView"), d.appsView),
         greetings = greetings,
         showPrayer = json.optBoolean("showPrayer", d.showPrayer),
+        prayerZone = prayerZone(json.optString("prayerZone", d.prayerZone)).code,
         showTicker = json.optBoolean("showTicker", d.showTicker),
         nightMode = json.optBoolean("nightMode", d.nightMode),
         nightLevel = backupEnum(json.optString("nightLevel"), d.nightLevel),

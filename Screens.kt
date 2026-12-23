@@ -176,7 +176,7 @@ fun HomeContent(
         }
         for (wait in listOf(0L, 120L, 300L, 600L)) {
             if (wait > 0) delay(wait)
-            val ok = runCatching { reqFor(target).requestFocus() }.getOrDefault(false)
+            val ok = runCatching { reqFor(target).requestFocus(); true }.getOrDefault(false)
             if (ok) break
         }
     }

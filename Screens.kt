@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -74,23 +75,35 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as GraphicsCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -399,55 +412,145 @@ fun PrayerCard(prayer: PrayerDay?, modifier: Modifier) {
     }
 }
 
+private class TickerStrip(
+    val chunks: List<ImageBitmap>,
+    val periodPx: Int,
+    val heightPx: Int,
+    val chunkPx: Int,
+) {
+    val bytes: Long get() = chunks.sumOf { it.width.toLong() * it.height.toLong() * 4L }
+}
+
+private const val TICKER_CHUNK_PX = 1024
+private const val TICKER_PAD_Y_PX = 6
+
+/**
+ * Renders one ticker period into bitmap chunks once. Twenty headlines
+ * make a period well over ten thousand pixels wide, so a single bitmap
+ * (let alone the old doubled Text layer) is wider than this TV's GPU
+ * handles comfortably as one texture. Chunks of 1024 px keep every
+ * texture small; each frame then draws only the slices inside the bar.
+ * The strip is rebuilt only when the headlines or the ink/shadow style
+ * change. Night-mode alpha is applied while drawing, so the four-second
+ * night fade never re-renders text.
+ */
+@OptIn(ExperimentalTextApi::class)
+private fun renderTickerStrip(
+    measurer: TextMeasurer,
+    periodText: String,
+    style: TextStyle,
+    density: Density,
+    layoutDirection: LayoutDirection,
+): TickerStrip {
+    if (periodText.isBlank()) return TickerStrip(emptyList(), 0, 0, TICKER_CHUNK_PX)
+    val layout = measurer.measure(periodText, style, softWrap = false, maxLines = 1)
+    val periodPx = layout.size.width
+    if (periodPx <= 0) return TickerStrip(emptyList(), 0, 0, TICKER_CHUNK_PX)
+    val heightPx = layout.size.height + TICKER_PAD_Y_PX * 2
+    val chunks = ArrayList<ImageBitmap>((periodPx + TICKER_CHUNK_PX - 1) / TICKER_CHUNK_PX)
+    var start = 0
+    while (start < periodPx) {
+        val width = minOf(TICKER_CHUNK_PX, periodPx - start)
+        val bitmap = ImageBitmap(width, heightPx)
+        CanvasDrawScope().draw(
+            density,
+            layoutDirection,
+            GraphicsCanvas(bitmap),
+            Size(width.toFloat(), heightPx.toFloat()),
+        ) {
+            drawText(
+                layout,
+                topLeft = Offset(-start.toFloat(), TICKER_PAD_Y_PX.toFloat()),
+            )
+        }
+        chunks.add(bitmap)
+        start += width
+    }
+    return TickerStrip(chunks, periodPx, heightPx, TICKER_CHUNK_PX)
+}
+
 @Composable
 fun NewsTicker(headlines: List<String>, modifier: Modifier) {
     val ui = LocalUi.current
     val panelNode = remember { LiquidNode() }
-    val tickerInk = if (ui.settings.glass == GlassStyle.Liquid) {
-        (panelNode.choice ?: initialLiquidChoice(ui, 0f)).fg
-            .copy(alpha = maxOf(ui.nightText, 0.88f))
+    val liquidChoice = if (ui.settings.glass == GlassStyle.Liquid) {
+        panelNode.choice ?: initialLiquidChoice(ui, 0f)
+    } else {
+        null
+    }
+    val tickerInk = if (liquidChoice != null) {
+        liquidChoice.fg.copy(alpha = maxOf(ui.nightText, 0.88f))
     } else {
         Color.White.copy(alpha = ui.nightText)
     }
     val single = remember(headlines) { headlines.joinToString("  \u2022  ") }
-    val doubled = remember(single) { "$single  \u2022  $single" }
+    val periodText = remember(single) { if (single.isBlank()) "" else "$single  \u2022  " }
     val textStyle = TextStyle(fontSize = 11.sp, color = tickerInk)
+    // The strip carries opaque ink; the live alpha (night fade) is
+    // applied per draw, so fading never rebuilds the bitmaps. The
+    // Liquid shadow the old Text inherited from the panel is baked in,
+    // quantised so small sampler changes do not re-render the strip.
+    val stripStyle = remember(
+        tickerInk.red, tickerInk.green, tickerInk.blue,
+        liquidChoice?.shadow, liquidChoice?.usesLight,
+    ) {
+        val shadowAlpha = liquidChoice?.shadow?.let { (it * 25f).roundToInt() / 25f } ?: 0f
+        TextStyle(
+            fontSize = 11.sp,
+            color = tickerInk.copy(alpha = 1f),
+            shadow = if (liquidChoice != null && shadowAlpha > 0.01f) {
+                Shadow(
+                    color = (if (liquidChoice.usesLight) Color.Black else Color.White)
+                        .copy(alpha = shadowAlpha),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 6f,
+                )
+            } else {
+                null
+            },
+        )
+    }
     val measurer = rememberTextMeasurer()
-    val singleW = remember(single) {
-        if (single.isBlank()) 0f else measurer.measure(single, textStyle).size.width.toFloat()
-    }
-    val period = remember(single) {
-        if (single.isBlank()) 0f else measurer.measure("$single  \u2022  ", textStyle).size.width.toFloat()
-    }
-    // The doubled string's full width. A plain Text inside the narrow box
-    // is measured AT_MOST the box width, so the long string was truncated
-    // to one screenful: it slid out in seconds and the bar sat empty for
-    // the rest of the cycle, exactly the fault Glass TV's NewsTicker
-    // documents. The scrolling Text is therefore given its full measured
-    // width explicitly (see below), and moved with graphicsLayer
-    // translationX, the Compose equivalent of Glass TV's setTranslationX.
-    val doubledW = remember(doubled) {
-        measurer.measure(doubled, textStyle).size.width.toFloat()
-    }
-    var holderW by remember { mutableStateOf(0) }
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val singleW = remember(single, measurer) {
+        if (single.isBlank()) 0f
+        else measurer.measure(single, TextStyle(fontSize = 11.sp), softWrap = false, maxLines = 1)
+            .size.width.toFloat()
+    }
+    // Kept while another app is in front, like the favourite icons:
+    // a few MB of strip buys an instant, already-smooth ticker on
+    // return, and re-rendering twenty headlines on every return is
+    // exactly the kind of hitch this fix removes. The large wallpaper
+    // and blur copies are still dropped on pause.
+    val strip = remember(periodText, stripStyle, measurer, density, layoutDirection) {
+        renderTickerStrip(measurer, periodText, stripStyle, density, layoutDirection)
+    }
+    val period = strip.periodPx.toFloat()
+    var holderW by remember { mutableStateOf(0) }
     val fits = singleW <= holderW - with(density) { 16.dp.toPx() }
     val speedPx = with(density) { 35.dp.toPx() }
     // Scroll driven by the display's own frame clock (withFrameNanos),
     // not a 16 ms timer: delay(16) fires off-vsync, so steps landed
     // between frames and the motion stuttered on this TV. Each frame
-    // moves the text by speed * real frame time (dt clamped to 0.1 s),
-    // so it stays smooth even if a frame is late. Speed 35 dp/s, down
-    // from 60, at Azuan's request: easier to read, and fewer pixels per
+    // moves by speed * real frame time (dt clamped to 0.1 s), so it
+    // stays smooth even if a frame is late. Speed 35 dp/s, down from
+    // 60, at Azuan's request: easier to read, and fewer pixels per
     // frame. The offset wraps by exactly one period, so the loop has
-    // no gap.
-    var scrollX by remember { mutableStateOf(0f) }
+    // no gap. The offset is a float state read only inside the Canvas
+    // draw below, so writing it every frame invalidates that one
+    // layer's drawing and never recomposes Home.
+    val scrollX = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(single, period, speedPx, HomeResumed.value) {
         // Frozen while another app is in front; the frame loop would
         // otherwise keep asking for vsync behind the video.
         if (!HomeResumed.value) return@LaunchedEffect
-        scrollX = 0f
-        android.util.Log.d("UnwindNews", "ticker singleLen=${single.length} singleW=$singleW period=$period holderW=$holderW")
+        scrollX.floatValue = 0f
+        android.util.Log.d(
+            "UnwindNews",
+            "ticker singleLen=${single.length} singleW=$singleW period=$period " +
+                "chunks=${strip.chunks.size} stripBytes=${strip.bytes} holderW=$holderW",
+        )
         if (period <= 0f || speedPx <= 0f) return@LaunchedEffect
         var last = -1L
         while (true) {
@@ -455,16 +558,20 @@ fun NewsTicker(headlines: List<String>, modifier: Modifier) {
                 if (last < 0L) { last = now; return@withFrameNanos }
                 val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
                 last = now
-                scrollX -= speedPx * dt
-                if (scrollX <= -period) scrollX += period
+                var next = scrollX.floatValue - speedPx * dt
+                if (next <= -period) next += period
+                scrollX.floatValue = next
             }
         }
     }
     // Nothing to show until the first fetch lands. The return sits after
     // every remember call above, so the hook order never changes.
     if (single.isBlank()) return
+    // The bar gets its own layer so its glass backdrop is recorded once
+    // and composited, not redrawn for every ticker frame; the moving
+    // strip lives in a nested layer inside it.
     GlassRow(
-        modifier,
+        modifier.graphicsLayer { },
         shape = RoundedCornerShape(10.dp),
         node = panelNode,
         padding = PaddingValues(start = 16.dp),
@@ -489,16 +596,64 @@ fun NewsTicker(headlines: List<String>, modifier: Modifier) {
                     softWrap = false,
                     modifier = Modifier.align(Alignment.Center),
                 )
-            } else {
-                Text(
-                    doubled,
-                    style = textStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                        .requiredWidth(with(density) { doubledW.toDp() })
-                        .graphicsLayer { translationX = scrollX },
-                )
+            } else if (strip.chunks.isNotEmpty()) {
+                val inkAlpha = tickerInk.alpha
+                Canvas(Modifier.fillMaxSize().graphicsLayer { }) {
+                    // Only the visible slices are drawn: one segment
+                    // from the scroll position to the period end, then
+                    // the wrap segment from the start if it shows.
+                    // Fractional translation keeps the ~1 px/frame
+                    // motion sub-pixel smooth instead of stepping.
+                    val startX = -scrollX.floatValue
+                    val viewW = size.width
+                    val dstY = (size.height - strip.heightPx) / 2f
+                    var segmentStart = startX
+                    var segmentDst = 0f
+                    while (segmentDst < viewW) {
+                        val segmentW = minOf(viewW - segmentDst, period - segmentStart)
+                        if (segmentW <= 0f) break
+                        var logical = segmentStart
+                        val segmentEnd = segmentStart + segmentW
+                        while (logical < segmentEnd) {
+                            val chunkIndex = (logical / strip.chunkPx).toInt()
+                                .coerceIn(0, strip.chunks.lastIndex)
+                            val chunkStart = chunkIndex * strip.chunkPx
+                            val sliceEnd = minOf(
+                                segmentEnd,
+                                (chunkStart + strip.chunkPx).toFloat(),
+                            )
+                            val sliceW = sliceEnd - logical
+                            if (sliceW <= 0f) break
+                            val srcX = (logical - chunkStart).toInt()
+                            val drawW = minOf(
+                                (sliceW + 1f).toInt(),
+                                strip.chunks[chunkIndex].width - srcX,
+                            )
+                            if (drawW > 0) {
+                                withTransform({
+                                    translate(
+                                        segmentDst + (logical - segmentStart) -
+                                            (logical - logical.toInt()),
+                                        dstY,
+                                    )
+                                }) {
+                                    drawImage(
+                                        image = strip.chunks[chunkIndex],
+                                        srcOffset = IntOffset(srcX, 0),
+                                        srcSize = IntSize(drawW, strip.heightPx),
+                                        dstOffset = IntOffset.Zero,
+                                        dstSize = IntSize(drawW, strip.heightPx),
+                                        alpha = inkAlpha,
+                                        filterQuality = FilterQuality.Low,
+                                    )
+                                }
+                            }
+                            logical = sliceEnd
+                        }
+                        segmentDst += segmentW
+                        segmentStart = 0f
+                    }
+                }
             }
         }
     }
